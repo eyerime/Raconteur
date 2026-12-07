@@ -4,4 +4,5 @@ namespace Raconteur.Services;
 public interface IEpisodeStateService
 {
     Task SetSavedAsync(string episodeId, bool saved);
+    Task SetListenedAsync(string episodeId);
 }

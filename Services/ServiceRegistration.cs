@@ -5,7 +5,7 @@ namespace Raconteur.Services;
 
 public static class ServiceRegistration
 {
-    /// <summary>Segment 1 wiring. Segment 3 replaces the Mock* registrations with Supabase-backed ones.</summary>
+    /// <summary>Mock data wiring. Segment 3 replaces the Mock* registrations with Supabase-backed ones.</summary>
     public static IServiceCollection AddRaconteurServices(this IServiceCollection services)
     {
         services.AddSingleton<MockStore>();
@@ -15,7 +15,8 @@ public static class ServiceRegistration
         services.AddSingleton<IEpisodeStateService, MockEpisodeStateService>();
         services.AddSingleton<ISettingsService, MockSettingsService>();
         services.AddSingleton<IToastService, ToastService>();
-        services.AddSingleton<IPlayerService, SimulatedPlayerService>();
+        services.AddSingleton<INarratorService, NarratorService>();
+        services.AddSingleton<IPlayerService, PlayerQueueService>();
         services.AddScoped<IDomInterop, DomInterop>();
         return services;
     }

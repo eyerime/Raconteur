@@ -11,6 +11,9 @@ public class Segment
     public string? Title { get; init; }       // story segments
     public string? CommentId { get; init; }   // comment segments
     public string? Author { get; init; }
-    public string? Text { get; init; }
+    public string? Text { get; init; }       // comment text shown in the queue
+    /// <summary>What the speech engine reads for this segment.</summary>
+    public required string Narration { get; init; }
+    /// <summary>Estimated duration at 1x speed.</summary>
     public int Seconds { get; init; }
 }

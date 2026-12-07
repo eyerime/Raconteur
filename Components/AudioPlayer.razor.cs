@@ -15,7 +15,7 @@ public partial class AudioPlayer
     [Parameter] public string ChannelName { get; set; } = "";
 
     private Segment? Cur => Player.CurrentSegment;
-    private int Total => Cur?.Seconds ?? 1;
+    private int Total => Player.Duration;
     private string PercentStyle =>
         (Cur is null ? 0 : Math.Min(100, Player.Elapsed * 100.0 / Total)).ToString("0.##", CultureInfo.InvariantCulture);
 
@@ -31,7 +31,7 @@ public partial class AudioPlayer
     }
 
     private string Label =>
-        Player.HasError ? "Couldn't play audio"
+        Player.HasError ? (Player.ErrorMessage ?? "Couldn't play audio")
         : Cur is null ? "Queue finished"
         : Player.Buffering ? "Buffering…"
         : !Player.Started ? "Ready to play"

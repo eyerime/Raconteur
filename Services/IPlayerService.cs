@@ -3,8 +3,8 @@ using Raconteur.Models;
 namespace Raconteur.Services;
 
 /// <summary>
-/// Owns the play queue and playback state. Segment 1 ships a simulated implementation (a timer);
-/// segment 2 swaps it for one backed by speechSynthesis. The UI only talks to this interface.
+/// Owns the play queue and playback state. The UI only talks to this interface.
+/// Implemented by PlayerQueueService on top of the browser's speech engine.
 /// </summary>
 public interface IPlayerService
 {
@@ -18,13 +18,20 @@ public interface IPlayerService
     bool Started { get; }
     bool Buffering { get; }
     bool HasError { get; }
+    string? ErrorMessage { get; }
+    /// <summary>Estimated seconds spoken in the current segment, at the current speed.</summary>
     int Elapsed { get; }
+    /// <summary>Estimated length of the current segment in seconds, at the current speed.</summary>
+    int Duration { get; }
 
     /// <summary>Prepares the queue for an episode without starting playback.</summary>
     Task LoadAsync(Episode episode);
     Task PlayEpisodeAsync(Episode episode);
     Task PlayFromCommentAsync(Episode selected, string commentId);
+    /// <summary>Rebuilds the queue after the "narrate comments" mode changes. Current speech continues.</summary>
     Task RebuildQueueAsync();
+    /// <summary>Call after speed or voice changed: restarts the current sentence with the new settings.</summary>
+    void ApplySettings();
 
     void Toggle();
     void Retry();

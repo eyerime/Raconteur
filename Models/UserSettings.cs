@@ -6,7 +6,7 @@ public enum NarrateMode { Off, Top5, Top10 }
 public class UserSettings
 {
     public double PlaybackSpeed { get; set; } = 1.0;
-    public string Voice { get; set; } = "Samantha (en-US)";
+    public string Voice { get; set; } = ""; // voiceURI; empty = browser default
     public NarrateMode Mode { get; set; } = NarrateMode.Off;
     public int FontSize { get; set; } = 18;
 }
