@@ -28,6 +28,8 @@ public partial class CommentList
     [Parameter] public NarrateMode Mode { get; set; }
     [Parameter] public EventCallback<NarrateMode> ModeChanged { get; set; }
     [Parameter] public string? ActiveId { get; set; }
+    [Parameter] public (int Start, int End)? ActiveRange { get; set; }
+    [Parameter] public bool ActivePaused { get; set; }
     [Parameter] public EventCallback<string> OnPlay { get; set; }
 
     private Comment? UpdateComment => _all.FirstOrDefault(c => c.IsUpdate);

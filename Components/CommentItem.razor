@@ -2,6 +2,9 @@
     var kids = ShowReplies ? All.Where(x => x.ParentId == C.Id).ToList() : new List<Comment>();
     var hidden = Collapsed.Contains(C.Id);
     var active = ActiveId == C.Id;
+    var textRange = active && ActiveRange is not null
+        ? NarrationText.Clip(ActiveRange, NarrationText.BuildComment(C).TextStart, C.Text.Length)
+        : null;
 }
 <div>
     <div id="comment-@C.Id" class="scroll-mt-6 rounded-xl border p-4 @(active ? "border-line border-l-2 border-l-accent bg-raised" : "border-line bg-surface")">
@@ -11,7 +14,9 @@
             @if (C.IsUpdate) { <span class="@Ui.OpChip">Update</span> }
             <span class="text-muted">@Format.Score(C.Score) points · @Format.RelTime(C.Mins)</span>
         </div>
-        <p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-body">@C.Text</p>
+        <p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-body">
+            <HighlightedText Text="@C.Text" Range="@textRange" Paused="@ActivePaused" />
+        </p>
         <div class="mt-3 flex items-center gap-4 text-xs text-muted">
             @if (C.Depth == 0)
             {
@@ -33,7 +38,7 @@
         <div class="mt-3 ml-4 space-y-3 border-l border-line pl-4">
             @foreach (var kid in kids)
             {
-                <CommentItem @key="kid.Id" C="kid" All="All" ShowReplies="true" ActiveId="@ActiveId" Collapsed="Collapsed" OnToggle="OnToggle" OnPlay="OnPlay" />
+                <CommentItem @key="kid.Id" C="kid" All="All" ShowReplies="true" ActiveId="@ActiveId" ActiveRange="@ActiveRange" ActivePaused="@ActivePaused" Collapsed="Collapsed" OnToggle="OnToggle" OnPlay="OnPlay" />
             }
         </div>
     }
@@ -44,6 +49,8 @@
     [Parameter, EditorRequired] public IReadOnlyList<Comment> All { get; set; } = Array.Empty<Comment>();
     [Parameter] public bool ShowReplies { get; set; }
     [Parameter] public string? ActiveId { get; set; }
+    [Parameter] public (int Start, int End)? ActiveRange { get; set; }
+    [Parameter] public bool ActivePaused { get; set; }
     [Parameter] public HashSet<string> Collapsed { get; set; } = new();
     [Parameter] public EventCallback<string> OnToggle { get; set; }
     [Parameter] public EventCallback<string> OnPlay { get; set; }

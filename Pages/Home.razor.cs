@@ -41,6 +41,16 @@ public partial class Home : IDisposable
             ? Player.CurrentSegment.CommentId
             : null;
 
+    private (int Start, int End)? ActiveStoryRange =>
+        _selected is not null && Player.Episode?.Id == _selected.Id && Player.Started && Player.CurrentSegment?.Kind == SegmentKind.Story
+            ? Player.ActiveRange
+            : null;
+
+    private (int Start, int End)? ActiveCommentRange =>
+        ActiveCommentId is not null && Player.Started
+            ? Player.ActiveRange
+            : null;
+
     private string NameOf(string? channelId) => _channels.FirstOrDefault(c => c.Id == channelId)?.Name ?? "";
 
     protected override void OnInitialized() => Player.Changed += OnPlayerChanged;

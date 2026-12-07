@@ -10,8 +10,8 @@ public interface INarratorService
 {
     bool IsSupported { get; }
 
-    /// <summary>Raised when a chunk starts speaking: (generation, fraction of the text already spoken).</summary>
-    event Action<int, double>? ChunkStarted;
+    /// <summary>Raised when a chunk starts speaking: (generation, fraction, startOffset, endOffset).</summary>
+    event Action<int, double, int, int>? ChunkStarted;
     /// <summary>Raised when the whole text has been spoken.</summary>
     event Action<int>? Ended;
     /// <summary>Raised when the speech engine reports an error: (generation, technical message).</summary>

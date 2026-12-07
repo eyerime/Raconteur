@@ -14,6 +14,8 @@ public interface IPlayerService
     IReadOnlyList<Segment> Queue { get; }
     int SegmentIndex { get; }
     Segment? CurrentSegment { get; }
+    /// <summary>Character range [Start, End) currently being spoken inside CurrentSegment.Narration.</summary>
+    (int Start, int End)? ActiveRange { get; }
     bool IsPlaying { get; }
     bool Started { get; }
     bool Buffering { get; }
@@ -30,7 +32,7 @@ public interface IPlayerService
     Task PlayFromCommentAsync(Episode selected, string commentId);
     /// <summary>Rebuilds the queue after the "narrate comments" mode changes. Current speech continues.</summary>
     Task RebuildQueueAsync();
-    /// <summary>Call after speed or voice changed: restarts the current sentence with the new settings.</summary>
+    /// <summary>Call after speed, volume, or voice changed: restarts the current sentence with the new settings.</summary>
     void ApplySettings();
 
     void Toggle();

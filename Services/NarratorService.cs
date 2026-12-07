@@ -9,7 +9,7 @@ public sealed class NarratorService(IJSRuntime js) : INarratorService, IDisposab
     private DotNetObjectReference<NarratorService>? _self;
 
     public bool IsSupported { get; private set; }
-    public event Action<int, double>? ChunkStarted;
+    public event Action<int, double, int, int>? ChunkStarted;
     public event Action<int>? Ended;
     public event Action<int, string>? Failed;
 
@@ -63,7 +63,10 @@ public sealed class NarratorService(IJSRuntime js) : INarratorService, IDisposab
         catch (JSException) { /* controlling playback must never crash the UI */ }
     }
 
-    [JSInvokable] public void OnChunkStart(int generation, double fraction) => ChunkStarted?.Invoke(generation, fraction);
+    [JSInvokable]
+    public void OnChunkStart(int generation, double fraction, int startOffset, int endOffset) =>
+        ChunkStarted?.Invoke(generation, fraction, startOffset, endOffset);
+
     [JSInvokable] public void OnEnd(int generation) => Ended?.Invoke(generation);
     [JSInvokable] public void OnError(int generation, string message) => Failed?.Invoke(generation, message);
 

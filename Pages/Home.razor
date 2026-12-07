@@ -15,12 +15,12 @@
                      OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnRetry="LoadChannelAsync" />
 
         <StoryReader Visible="_showReader" Loading="_storyLoading" Ep="_selected" ChannelName="@NameOf(_selected?.ChannelId)"
-                     FontSize="Settings.Current.FontSize" OnFontSizeChange="SetFontSize" OnToggleSave="ToggleSave"
-                     OnBack="BackToList">
+                     FontSize="Settings.Current.FontSize" ActiveRange="@ActiveStoryRange" ActivePaused="@(!Player.IsPlaying)"
+                     OnFontSizeChange="SetFontSize" OnToggleSave="ToggleSave" OnBack="BackToList">
             @if (_selected is not null)
             {
                 <CommentList @key="_selected.Id" EpisodeId="@_selected.Id" Mode="Settings.Current.Mode" ModeChanged="SetMode"
-                             ActiveId="@ActiveCommentId" OnPlay="PlayFromComment" />
+                             ActiveId="@ActiveCommentId" ActiveRange="@ActiveCommentRange" ActivePaused="@(!Player.IsPlaying)" OnPlay="PlayFromComment" />
             }
         </StoryReader>
     </div>

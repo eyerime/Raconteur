@@ -41,22 +41,43 @@ window.raconteurNarrator = (function () {
     });
   }
 
-  function splitText(text) {
+  // Splits text into sentence/clause chunks while preserving exact [start, end) offsets into `text`.
+  function splitTextWithOffsets(text) {
     var out = [];
-    String(text).split(/\n+/).forEach(function (para) {
-      var sentences = para.replace(/\s+/g, " ").trim().match(/[^.!?…]+(?:[.!?…]+["')\]]*)?\s*/g) || [];
-      sentences.forEach(function (s) {
-        s = s.trim();
-        while (s.length > MAX_CHUNK) {
-          var cut = s.lastIndexOf(", ", MAX_CHUNK);
-          if (cut < 40) cut = s.lastIndexOf(" ", MAX_CHUNK);
+    var str = String(text);
+    var lineRe = /[^\n]+/g;
+    var lineMatch;
+    while ((lineMatch = lineRe.exec(str)) !== null) {
+      var line = lineMatch[0];
+      var lineStart = lineMatch.index;
+      var sentRe = /[^.!?…]+(?:[.!?…]+["')\]]*)?\s*/g;
+      var sentMatch;
+      while ((sentMatch = sentRe.exec(line)) !== null) {
+        var raw = sentMatch[0];
+        var lead = raw.length - raw.replace(/^\s+/, "").length;
+        var trimmed = raw.trim();
+        if (!trimmed) continue;
+        var offset = lineStart + sentMatch.index + lead;
+        while (trimmed.length > MAX_CHUNK) {
+          var cut = trimmed.lastIndexOf(", ", MAX_CHUNK);
+          if (cut < 40) cut = trimmed.lastIndexOf(" ", MAX_CHUNK);
           if (cut < 1) cut = MAX_CHUNK;
-          out.push(s.slice(0, cut + 1).trim());
-          s = s.slice(cut + 1).trim();
+          var part = trimmed.slice(0, cut + 1);
+          var partTrimmed = part.replace(/\s+$/, "");
+          if (partTrimmed) {
+            out.push({ text: partTrimmed, start: offset, end: offset + partTrimmed.length });
+          }
+          var advance = cut + 1;
+          var rest = trimmed.slice(advance);
+          var restLead = rest.length - rest.replace(/^\s+/, "").length;
+          offset += advance + restLead;
+          trimmed = rest.trim();
         }
-        if (s) out.push(s);
-      });
-    });
+        if (trimmed) {
+          out.push({ text: trimmed, start: offset, end: offset + trimmed.length });
+        }
+      }
+    }
     return out;
   }
 
@@ -72,8 +93,9 @@ window.raconteurNarrator = (function () {
         notify("OnEnd", gen);
         return;
       }
-      notify("OnChunkStart", gen, starts[idx] / total);
-      var words = chunks[idx].split(/\s+/).filter(Boolean).length;
+      var ch = chunks[idx];
+      notify("OnChunkStart", gen, starts[idx] / total, ch.start, ch.end);
+      var words = ch.text.split(/\s+/).filter(Boolean).length;
       var ms = Math.max(400, Math.round((words * 400) / safeRate));
       idx++;
       silentTimer = setTimeout(step, ms);
@@ -111,11 +133,11 @@ window.raconteurNarrator = (function () {
         if (gen !== currentGen) return;
       }
 
-      var chunks = splitText(text);
+      var chunks = splitTextWithOffsets(text);
       if (!chunks.length) { notify("OnEnd", gen); return; }
 
       var total = 0, starts = [];
-      chunks.forEach(function (c) { starts.push(total); total += c.length; });
+      chunks.forEach(function (c) { starts.push(total); total += c.text.length; });
       var first = 0;
       for (var k = 0; k < chunks.length; k++) if (starts[k] / total <= fraction) first = k;
 
@@ -135,11 +157,12 @@ window.raconteurNarrator = (function () {
 
       keepAlive = [];
       for (let i = first; i < chunks.length; i++) {
-        var u = new SpeechSynthesisUtterance(chunks[i]);
+        let ch = chunks[i];
+        var u = new SpeechSynthesisUtterance(ch.text);
         u.rate = rate;
         u.volume = vol;
         if (voice) { u.voice = voice; u.lang = voice.lang; }
-        u.onstart = function () { if (gen === currentGen) notify("OnChunkStart", gen, starts[i] / total); };
+        u.onstart = function () { if (gen === currentGen) notify("OnChunkStart", gen, starts[i] / total, ch.start, ch.end); };
         u.onend = function () { if (gen === currentGen && i === chunks.length - 1) notify("OnEnd", gen); };
         u.onerror = function (e) {
           if (gen !== currentGen) return;

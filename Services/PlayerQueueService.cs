@@ -41,6 +41,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
     public IReadOnlyList<Segment> Queue => _queue;
     public int SegmentIndex { get; private set; }
     public Segment? CurrentSegment => SegmentIndex >= 0 && SegmentIndex < _queue.Count ? _queue[SegmentIndex] : null;
+    public (int Start, int End)? ActiveRange { get; private set; }
     public bool IsPlaying { get; private set; }
     public bool Started { get; private set; }
     public bool Buffering { get; private set; }
@@ -81,6 +82,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         _queue = await BuildQueueAsync(episode, _settings.Current.Mode);
         SegmentIndex = 0;
         _progress = 0;
+        ActiveRange = null;
         Started = false;
         HasError = false;
         ErrorMessage = null;
@@ -93,6 +95,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         {
             SegmentIndex = idx;
             _progress = 0;
+            ActiveRange = null;
             await SpeakAsync(0);
             return;
         }
@@ -107,6 +110,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         _queue = tops.Skip(start).Take(count).Select(CommentSegment).ToList();
         SegmentIndex = 0;
         _progress = 0;
+        ActiveRange = null;
         await SpeakAsync(0);
     }
 
@@ -126,6 +130,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         {
             SegmentIndex = 0;
             _progress = 0;
+            ActiveRange = null;
             ApplyPosition();
         }
     }
@@ -179,7 +184,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
             return;
         }
 
-        if (CurrentSegment is null) { SegmentIndex = 0; _progress = 0; _hasUtterance = false; }
+        if (CurrentSegment is null) { SegmentIndex = 0; _progress = 0; ActiveRange = null; _hasUtterance = false; }
 
         if (_hasUtterance)
         {
@@ -199,12 +204,18 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         var target = _progress + deltaSeconds / (double)Duration;
         if (target >= 1) { Next(); return; }
         _progress = Math.Max(0, target);
+        if (!IsPlaying) ActiveRange = null;
         ApplyPosition();
     }
 
     public void Previous()
     {
-        if (Elapsed > 3 || SegmentIndex == 0) { _progress = 0; ApplyPosition(); }
+        if (Elapsed > 3 || SegmentIndex == 0)
+        {
+            _progress = 0;
+            if (!IsPlaying) ActiveRange = null;
+            ApplyPosition();
+        }
         else GoTo(SegmentIndex - 1);
     }
 
@@ -219,6 +230,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         if (_queue.Count == 0) return;
         SegmentIndex = Math.Clamp(index, 0, _queue.Count - 1);
         _progress = 0;
+        ActiveRange = null;
         ApplyPosition();
     }
 
@@ -230,6 +242,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         else if (index == SegmentIndex)
         {
             _progress = 0;
+            ActiveRange = null;
             if (SegmentIndex >= _queue.Count)
             {
                 StopSpeech();
@@ -319,6 +332,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         _hasUtterance = false;
         IsPlaying = false;
         Buffering = false;
+        ActiveRange = null;
         HasError = true;
         ErrorMessage = message;
         _ = _narrator.CancelAsync();
@@ -339,14 +353,16 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         StopSpeech();
         SegmentIndex = _queue.Count;
         _progress = 0;
+        ActiveRange = null;
         Changed?.Invoke();
     }
 
-    private void OnChunkStarted(int gen, double fraction)
+    private void OnChunkStarted(int gen, double fraction, int startOffset, int endOffset)
     {
         if (gen != _gen) return;
         Buffering = false;
         _progress = Math.Clamp(fraction, 0, 0.99);
+        ActiveRange = endOffset > startOffset ? (startOffset, endOffset) : null;
         Changed?.Invoke();
     }
 
@@ -354,6 +370,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
     {
         if (gen != _gen) return;
         _hasUtterance = false;
+        ActiveRange = null;
         if (CurrentSegment?.Kind == SegmentKind.Story && Episode is { } episode) _ = MarkListenedAsync(episode);
 
         if (SegmentIndex + 1 < _queue.Count)

@@ -1,3 +1,5 @@
+@inject IDomInterop Dom
+
 <main class="@(Visible ? "block" : "hidden") min-w-0 flex-1 overflow-y-auto bg-canvas md:block">
     <div class="sticky top-0 z-10 border-b border-line bg-surface px-2 py-2 md:hidden">
         <button type="button" @onclick="OnBack" class="flex h-9 items-center gap-1 rounded-full px-3 text-sm font-medium text-muted hover:bg-raised hover:text-fg">
@@ -11,6 +13,9 @@
     }
     else
     {
+        var narration = ActiveRange is not null ? NarrationText.BuildStory(Ep) : null;
+        var titleRange = narration is null ? null : NarrationText.Clip(ActiveRange, 0, narration.TitleLength);
+
         <article class="mx-auto max-w-[640px] px-5 py-8 md:px-8 md:py-10">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <span class="rounded-full bg-line px-3 py-1 text-xs font-semibold text-fg">@ChannelName</span>
@@ -45,16 +50,24 @@
             }
             else
             {
-                <h1 class="mt-6 text-2xl leading-tight font-extrabold tracking-tight text-fg md:text-4xl">@Ep.Title</h1>
+                <h1 class="mt-6 text-2xl leading-tight font-extrabold tracking-tight text-fg md:text-4xl">
+                    <HighlightedText Text="@Ep.Title" Range="@titleRange" Paused="@ActivePaused" MarkId="@(titleRange is null ? null : "narrated-story-mark")" />
+                </h1>
                 <p class="mt-4 text-sm text-muted">@Ep.Author · @Ep.Published · @Ep.Minutes min listen</p>
                 <a href="@Href" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
                     <Icon Size="14" D="@IconPaths.External" /> @Ep.Link
                 </a>
                 <hr class="my-8 border-line" />
                 <div class="space-y-6 text-body" style="font-size:@(FontSize)px;line-height:1.6">
-                    @foreach (var p in Ep.Paragraphs)
+                    @for (var i = 0; i < Ep.Paragraphs.Count; i++)
                     {
-                        <p>@p</p>
+                        var p = Ep.Paragraphs[i];
+                        var pRange = narration is not null && i < narration.ParagraphSpans.Count
+                            ? NarrationText.Clip(ActiveRange, narration.ParagraphSpans[i].Start, narration.ParagraphSpans[i].Length)
+                            : null;
+                        <p>
+                            <HighlightedText Text="@p" Range="@pRange" Paused="@ActivePaused" MarkId="@(pRange is null ? null : "narrated-story-mark")" />
+                        </p>
                     }
                 </div>
             }
@@ -66,16 +79,33 @@
 
 @code {
     private const string BtnClass = "flex h-9 min-w-9 items-center justify-center rounded-full bg-raised px-3 text-sm font-semibold text-muted hover:bg-line hover:text-fg disabled:opacity-40";
+    private (int Start, int End)? _lastScrolledRange;
 
     [Parameter] public bool Visible { get; set; }
     [Parameter] public bool Loading { get; set; }
     [Parameter] public Episode? Ep { get; set; }
     [Parameter] public string ChannelName { get; set; } = "";
     [Parameter] public int FontSize { get; set; } = 18;
+    [Parameter] public (int Start, int End)? ActiveRange { get; set; }
+    [Parameter] public bool ActivePaused { get; set; }
     [Parameter] public EventCallback OnBack { get; set; }
     [Parameter] public EventCallback<int> OnFontSizeChange { get; set; }
     [Parameter] public EventCallback OnToggleSave { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     private string Href => Ep is null ? "#" : Ep.Link.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? Ep.Link : $"https://{Ep.Link}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (ActiveRange is null)
+        {
+            _lastScrolledRange = null;
+            return;
+        }
+        if (!ActivePaused && !Loading && ActiveRange != _lastScrolledRange)
+        {
+            _lastScrolledRange = ActiveRange;
+            await Dom.ScrollIntoViewIfNeededAsync("narrated-story-mark");
+        }
+    }
 }

@@ -52,7 +52,7 @@
             }
             @foreach (var comment in VisibleComments)
             {
-                <CommentItem @key="comment.Id" C="comment" All="_all" ShowReplies="ShowReplies" ActiveId="@ActiveId"
+                <CommentItem @key="comment.Id" C="comment" All="_all" ShowReplies="ShowReplies" ActiveId="@ActiveId" ActiveRange="@ActiveRange" ActivePaused="@ActivePaused"
                              Collapsed="_collapsed" OnToggle="ToggleCollapsed" OnPlay="OnPlay" />
             }
         </div>
