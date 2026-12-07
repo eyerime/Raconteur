@@ -22,11 +22,30 @@
     protected override async Task OnInitializedAsync()
     {
         var all = await Narrator.GetVoicesAsync();
-        _voices = all
-            .OrderByDescending(v => v.Lang.StartsWith("en", StringComparison.OrdinalIgnoreCase))
-            .ThenBy(v => v.Name)
-            .ToList();
+        _voices = Curate(all);
         _loaded = true;
+    }
+
+    private static readonly string[] Preferred = { "natural", "neural", "online", "google", "premium", "enhanced" };
+
+    private static int Rank(VoiceInfo v)
+    {
+        var name = v.Name.ToLowerInvariant();
+        var rank = 0;
+        if (v.Lang.StartsWith("en", StringComparison.OrdinalIgnoreCase)) rank += 10;
+        if (Preferred.Any(p => name.Contains(p))) rank += 100;
+        return rank;
+    }
+
+    /// <summary>
+    /// eSpeak-ng exposes hundreds of "base+variant" voices that all sound alike. Keep only the base voices
+    /// when other voices exist, and list better-sounding ones (natural, neural, online) and English first.
+    /// </summary>
+    private static IReadOnlyList<VoiceInfo> Curate(IReadOnlyList<VoiceInfo> all)
+    {
+        var baseVoices = all.Where(v => !v.Name.Contains('+')).ToList();
+        var list = baseVoices.Count > 0 ? baseVoices : all.ToList();
+        return list.OrderByDescending(Rank).ThenBy(v => v.Name).ToList();
     }
 
     private async Task CycleSpeedAsync()
