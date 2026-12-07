@@ -1,0 +1,55 @@
+@{
+    var kids = ShowReplies ? All.Where(x => x.ParentId == C.Id).ToList() : new List<Comment>();
+    var hidden = Collapsed.Contains(C.Id);
+    var active = ActiveId == C.Id;
+}
+<div>
+    <div id="comment-@C.Id" class="scroll-mt-6 rounded-xl border p-4 @(active ? "border-line border-l-2 border-l-accent bg-raised" : "border-line bg-surface")">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span class="text-sm font-semibold text-fg">@C.Author</span>
+            @if (C.IsOP) { <span class="@Ui.OpChip">OP</span> }
+            @if (C.IsUpdate) { <span class="@Ui.OpChip">Update</span> }
+            <span class="text-muted">@Format.Score(C.Score) points · @Format.RelTime(C.Mins)</span>
+        </div>
+        <p class="mt-2 text-sm leading-relaxed text-body">@C.Text</p>
+        <div class="mt-3 flex items-center gap-4 text-xs text-muted">
+            @if (C.Depth == 0)
+            {
+                <button type="button" @onclick="() => OnPlay.InvokeAsync(C.Id)" class="inline-flex items-center gap-1.5 hover:text-accent">
+                    <Icon Size="12" Fill="currentColor" D="@IconPaths.Play" /> Play from here
+                </button>
+            }
+            @if (kids.Count > 0)
+            {
+                var n = CountReplies(C.Id);
+                <button type="button" @onclick="() => OnToggle.InvokeAsync(C.Id)" class="hover:text-fg">
+                    @ToggleLabel(hidden, n)
+                </button>
+            }
+        </div>
+    </div>
+    @if (kids.Count > 0 && !hidden)
+    {
+        <div class="mt-3 ml-4 space-y-3 border-l border-line pl-4">
+            @foreach (var kid in kids)
+            {
+                <CommentItem @key="kid.Id" C="kid" All="All" ShowReplies="true" ActiveId="@ActiveId" Collapsed="Collapsed" OnToggle="OnToggle" OnPlay="OnPlay" />
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Comment C { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<Comment> All { get; set; } = Array.Empty<Comment>();
+    [Parameter] public bool ShowReplies { get; set; }
+    [Parameter] public string? ActiveId { get; set; }
+    [Parameter] public HashSet<string> Collapsed { get; set; } = new();
+    [Parameter] public EventCallback<string> OnToggle { get; set; }
+    [Parameter] public EventCallback<string> OnPlay { get; set; }
+
+    private static string ToggleLabel(bool hidden, int n) =>
+        hidden ? $"Show {n} {(n == 1 ? "reply" : "replies")}" : "Hide replies";
+
+    private int CountReplies(string id) => All.Where(x => x.ParentId == id).Sum(x => 1 + CountReplies(x.Id));
+}

@@ -1,0 +1,18 @@
+<div class="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6" role="dialog" aria-modal="true" aria-label="@Label" @onkeydown="OnKeyDown">
+    <div class="absolute inset-0 bg-canvas/80 backdrop-blur-[2px]" @onclick="OnClose"></div>
+    <div class="relative w-full @(Wide ? "md:max-w-lg" : "md:max-w-md")">
+        @ChildContent
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public bool Wide { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await OnClose.InvokeAsync();
+    }
+}

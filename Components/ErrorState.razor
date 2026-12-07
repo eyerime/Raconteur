@@ -1,0 +1,11 @@
+<div role="alert" class="flex flex-col items-center gap-3 px-6 py-10 text-center @Class">
+    <span class="flex h-12 w-12 items-center justify-center rounded-full bg-danger/10 text-danger"><Icon Size="22" D="@IconPaths.Alert" /></span>
+    <p class="text-sm text-muted">@Message</p>
+    <button type="button" @onclick="OnRetry" class="@Ui.RetryBtn">Retry</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Message { get; set; } = "";
+    [Parameter] public EventCallback OnRetry { get; set; }
+    [Parameter] public string? Class { get; set; }
+}

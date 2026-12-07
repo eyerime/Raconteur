@@ -1,0 +1,52 @@
+<Modal OnClose="OnClose" Label="Import feed" Wide="true">
+    <div class="@Ui.Panel">
+        <h2 class="text-lg font-bold text-fg">Import a feed</h2>
+        @if (_step != ImportStep.Preview)
+        {
+            <form @onsubmit="CheckAsync" @onsubmit:preventDefault>
+                <p class="mt-2 text-sm text-muted">Paste any RSS or Atom feed URL. It becomes a channel you can play like a podcast.</p>
+                <input @ref="_input" value="@_url" @oninput="OnInput" disabled="@(_step == ImportStep.Loading)"
+                       aria-invalid="@(_error is null ? "false" : "true")" aria-label="RSS feed URL" placeholder="https://example.com/feed.xml"
+                       class="mt-4 h-11 w-full rounded-full border bg-raised px-5 text-sm text-fg placeholder:text-muted outline-none @(_error is null ? "border-line focus:border-muted" : "border-danger")" />
+                @if (_error is not null)
+                {
+                    <div role="alert" class="mt-3 flex items-center gap-3 px-2">
+                        <span class="text-danger"><Icon Size="16" D="@IconPaths.Alert" /></span>
+                        <p class="flex-1 text-xs text-danger">@_error</p>
+                        <button type="button" class="@Ui.RetryBtn h-8 px-3 text-xs" @onclick="RetryOrClearAsync">@(_canRetry ? "Retry" : "Clear")</button>
+                    </div>
+                }
+                else
+                {
+                    <p class="mt-2 min-h-5 px-2 text-xs text-muted">Tip: reddit.com/r/yourSub/.rss works too.</p>
+                }
+                <div class="mt-4 flex justify-end gap-2">
+                    <button type="button" class="@Ui.GhostBtn" @onclick="OnClose">Cancel</button>
+                    <button type="submit" class="@Ui.PrimaryBtn" disabled="@(_step == ImportStep.Loading)">@(_step == ImportStep.Loading ? "Checking feed…" : "Preview feed")</button>
+                </div>
+            </form>
+        }
+        else if (_feed is not null)
+        {
+            <div>
+                <div class="mt-4 rounded-xl border border-line bg-raised p-4">
+                    <p class="text-sm font-semibold text-fg">@_feed.Name</p>
+                    <p class="truncate text-xs text-muted">@_feed.Url · @_feed.Items.Count episodes</p>
+                    <ul class="mt-3 divide-y divide-line">
+                        @foreach (var item in _feed.Items.Take(3))
+                        {
+                            <li class="py-2">
+                                <p class="truncate text-sm text-fg">@item.Title</p>
+                                <p class="text-xs text-muted">@item.Author · @item.Minutes min</p>
+                            </li>
+                        }
+                    </ul>
+                </div>
+                <div class="mt-5 flex justify-end gap-2">
+                    <button type="button" class="@Ui.GhostBtn" @onclick="BackToInput">Back</button>
+                    <button type="button" class="@Ui.PrimaryBtn" @onclick="() => OnConfirm.InvokeAsync(_feed)" @ref="_confirm">Import feed</button>
+                </div>
+            </div>
+        }
+    </div>
+</Modal>

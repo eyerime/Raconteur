@@ -1,0 +1,83 @@
+<aside class="@(Visible ? "flex" : "hidden") min-h-0 w-full shrink-0 flex-col bg-surface md:flex md:w-[360px] md:border-r md:border-line">
+    <FilterTabs @bind-Value="_filter" />
+    <div class="px-4 pb-3">
+        <label class="relative block">
+            <span class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted"><Icon Size="14" D="@IconPaths.Search" /></span>
+            <input value="@_query" @oninput="e => _query = e.Value?.ToString() ?? string.Empty" aria-label="Search episodes" placeholder="Search episodes"
+                   class="h-9 w-full rounded-full border border-line bg-raised pr-4 pl-9 text-sm text-fg placeholder:text-muted outline-none focus:border-muted" />
+        </label>
+    </div>
+    <div class="flex-1 space-y-1 overflow-y-auto px-2 pb-4" aria-busy="@(Status == LoadStatus.Loading ? "true" : "false")">
+        @if (Status == LoadStatus.Loading)
+        {
+            @for (var i = 0; i < 6; i++)
+            {
+                <EpisodeRowSkeleton />
+            }
+        }
+        else if (Status == LoadStatus.Error)
+        {
+            <ErrorState Message="This feed failed to load." OnRetry="OnRetry" />
+        }
+        else if (Shown.Count == 0)
+        {
+            @if (Items.Count == 0)
+            {
+                <EmptyState IconPath="@IconPaths.Inbox" Text="No episodes in this channel yet." ActionLabel="Refresh feed" OnAction="OnRetry" />
+            }
+            else if (_query.Trim().Length > 0)
+            {
+                <EmptyState IconPath="@IconPaths.Search" Text="@NoResultsText" ActionLabel="Clear search" OnAction="ClearSearch" />
+            }
+            else if (_filter == EpisodeFilter.Saved)
+            {
+                <EmptyState IconPath="@IconPaths.Bookmark" Text="Nothing saved yet." ActionLabel="Show all episodes" OnAction="ShowAll" />
+            }
+            else
+            {
+                <EmptyState IconPath="@IconPaths.Inbox" Text="You're all caught up." ActionLabel="Show all episodes" OnAction="ShowAll" />
+            }
+        }
+        else
+        {
+            @foreach (var item in Shown)
+            {
+                var ep = item;
+                <EpisodeRow @key="ep.Id" Ep="ep" Selected="@(ep.Id == SelectedId)" Playing="@(Playing && ep.Id == PlayingId)"
+                            OnSelect="() => OnSelect.InvokeAsync(ep)" OnPlay="() => OnPlay.InvokeAsync(ep)" />
+            }
+        }
+    </div>
+</aside>
+
+@code {
+    private EpisodeFilter _filter = EpisodeFilter.All;
+    private string _query = string.Empty;
+
+    [Parameter] public bool Visible { get; set; } = true;
+    [Parameter] public LoadStatus Status { get; set; }
+    [Parameter] public IReadOnlyList<Episode> Items { get; set; } = Array.Empty<Episode>();
+    [Parameter] public string? SelectedId { get; set; }
+    [Parameter] public string? PlayingId { get; set; }
+    [Parameter] public bool Playing { get; set; }
+    [Parameter] public EventCallback<Episode> OnSelect { get; set; }
+    [Parameter] public EventCallback<Episode> OnPlay { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+
+    private List<Episode> Shown
+    {
+        get
+        {
+            var q = _query.Trim();
+            return Items.Where(e =>
+                    (_filter == EpisodeFilter.All || (_filter == EpisodeFilter.Unplayed ? !e.IsListened : e.IsSaved))
+                    && (q.Length == 0 || $"{e.Title} {e.Author}".Contains(q, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+    }
+
+    private string NoResultsText => $"No results for “{_query.Trim()}”.";
+
+    private void ClearSearch() => _query = string.Empty;
+    private void ShowAll() { _filter = EpisodeFilter.All; _query = string.Empty; }
+}

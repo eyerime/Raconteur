@@ -1,0 +1,41 @@
+@page "/"
+@page "/c/{ChannelId}"
+@implements IDisposable
+
+<PageTitle>@(_activeChannelName is null ? "Raconteur" : $"{_activeChannelName} · Raconteur")</PageTitle>
+
+<div class="flex h-dvh flex-col bg-canvas text-fg">
+    <div class="@(_showReader ? "hidden md:block" : "")">
+        <TopBar Channels="_channels" ActiveId="@_channelId" OnSelect="SelectChannel" OnRemove="AskRemove" OnImport="OpenImport" />
+    </div>
+
+    <div class="flex min-h-0 flex-1">
+        <EpisodeList Visible="!_showReader" Status="_feedStatus" Items="_episodes" SelectedId="@_selected?.Id"
+                     PlayingId="@Player.Episode?.Id" Playing="Player.IsPlaying"
+                     OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnRetry="LoadChannelAsync" />
+
+        <StoryReader Visible="_showReader" Loading="_storyLoading" Ep="_selected" ChannelName="@NameOf(_selected?.ChannelId)"
+                     FontSize="Settings.Current.FontSize" OnFontSizeChange="SetFontSize" OnToggleSave="ToggleSave"
+                     OnBack="BackToList">
+            @if (_selected is not null)
+            {
+                <CommentList @key="_selected.Id" EpisodeId="@_selected.Id" Mode="Settings.Current.Mode" ModeChanged="SetMode"
+                             ActiveId="@ActiveCommentId" OnPlay="PlayFromComment" />
+            }
+        </StoryReader>
+    </div>
+
+    <AudioPlayer ChannelName="@NameOf(Player.Episode?.ChannelId)" />
+</div>
+
+@if (_importUrl is not null)
+{
+    <ImportDialog InitialUrl="@_importUrl" ExistingNames="_channels.Select(c => c.Name)" OnClose="CloseImport" OnConfirm="ConfirmImport" />
+}
+
+@if (_removing is not null)
+{
+    <ConfirmDialog Title="@($"Remove {_removing.Name}?")"
+                   Body="This removes the channel and its episodes from your list. You can import the feed again at any time."
+                   ConfirmLabel="Remove channel" OnConfirm="ConfirmRemove" OnCancel="CancelRemove" />
+}

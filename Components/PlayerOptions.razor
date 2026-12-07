@@ -1,0 +1,31 @@
+@inherits PlayerAwareComponent
+@inject ISettingsService Settings
+
+<button type="button" @onclick="CycleSpeedAsync" aria-label="Playback speed"
+        class="h-8 min-w-14 rounded-full border border-line bg-raised px-3 text-sm font-semibold text-muted hover:bg-line hover:text-fg">@Settings.Current.PlaybackSpeed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)x</button>
+<select aria-label="Voice" @onchange="OnVoiceChangedAsync"
+        class="h-8 max-w-40 rounded-full border border-line bg-raised px-3 text-sm text-muted outline-none focus:border-accent">
+    @foreach (var v in Voices)
+    {
+        <option value="@v" selected="@(v == Settings.Current.Voice)">@v</option>
+    }
+</select>
+
+@code {
+    private static readonly double[] Speeds = { 1, 1.25, 1.5, 2, 0.75 };
+    // Segment 2 replaces this list with the voices reported by the browser's speechSynthesis.
+    private static readonly string[] Voices = { "Samantha (en-US)", "Daniel (en-GB)", "Karen (en-AU)" };
+
+    private async Task CycleSpeedAsync()
+    {
+        var i = Array.IndexOf(Speeds, Settings.Current.PlaybackSpeed);
+        Settings.Current.PlaybackSpeed = Speeds[(i + 1) % Speeds.Length];
+        await Settings.SaveAsync();
+    }
+
+    private async Task OnVoiceChangedAsync(ChangeEventArgs e)
+    {
+        Settings.Current.Voice = e.Value?.ToString() ?? Settings.Current.Voice;
+        await Settings.SaveAsync();
+    }
+}

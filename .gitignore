@@ -1,0 +1,22 @@
+## .NET
+bin/
+obj/
+*.user
+.vs/
+.idea/
+
+## Secrets: only appsettings.example.json is committed (used from segment 3)
+wwwroot/appsettings.json
+wwwroot/appsettings.*.json
+!wwwroot/appsettings.example.json
+.env
+.env.*
+supabase/.temp/
+supabase/.branches/
+
+## Tailwind: standalone binary and generated CSS are not committed
+tools/tailwindcss
+wwwroot/css/app.css
+
+## Publish output
+publish/

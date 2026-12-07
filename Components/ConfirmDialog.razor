@@ -1,0 +1,25 @@
+<Modal OnClose="OnCancel" Label="@Title">
+    <div class="@Ui.Panel">
+        <h2 class="text-lg font-bold text-fg">@Title</h2>
+        <p class="mt-2 text-sm leading-relaxed text-muted">@Body</p>
+        <div class="mt-6 flex justify-end gap-2">
+            <button type="button" class="@Ui.GhostBtn" @onclick="OnCancel">Cancel</button>
+            <button type="button" class="@Ui.PrimaryBtn" @onclick="OnConfirm" @ref="_confirm">@ConfirmLabel</button>
+        </div>
+    </div>
+</Modal>
+
+@code {
+    private ElementReference _confirm;
+
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Body { get; set; } = "";
+    [Parameter, EditorRequired] public string ConfirmLabel { get; set; } = "";
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await _confirm.FocusAsync();
+    }
+}

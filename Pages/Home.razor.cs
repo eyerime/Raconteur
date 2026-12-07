@@ -1,0 +1,229 @@
+using Microsoft.AspNetCore.Components;
+using Raconteur.Models;
+using Raconteur.Services;
+
+namespace Raconteur.Pages;
+
+/// <summary>
+/// Main screen. Holds UI state and delegates all data work to injected services.
+/// Routes: "/" and "/c/{ChannelId}" (so refreshing a channel URL works with SPA fallback hosting).
+/// </summary>
+public partial class Home : IDisposable
+{
+    private const string DefaultChannelId = "nosleep";
+
+    private List<Channel> _channels = new();
+    private IReadOnlyList<Episode> _episodes = Array.Empty<Episode>();
+    private Episode? _selected;
+    private string _channelId = DefaultChannelId;
+    private string? _loadedChannelId;
+    private bool _channelsLoaded;
+    private LoadStatus _feedStatus = LoadStatus.Loading;
+    private bool _storyLoading;
+    private bool _showReader; // mobile only: list vs reader
+    private string? _importUrl;
+    private Channel? _removing;
+
+    [Inject] private IChannelService Channels { get; set; } = default!;
+    [Inject] private IFeedService Feeds { get; set; } = default!;
+    [Inject] private IEpisodeStateService EpisodeStates { get; set; } = default!;
+    [Inject] private ISettingsService Settings { get; set; } = default!;
+    [Inject] private IPlayerService Player { get; set; } = default!;
+    [Inject] private IToastService Toasts { get; set; } = default!;
+    [Inject] private NavigationManager Nav { get; set; } = default!;
+
+    [Parameter] public string? ChannelId { get; set; }
+
+    private string? _activeChannelName => _channels.FirstOrDefault(c => c.Id == _channelId)?.Name;
+
+    private string? ActiveCommentId =>
+        _selected is not null && Player.Episode?.Id == _selected.Id && Player.CurrentSegment?.Kind == SegmentKind.Comment
+            ? Player.CurrentSegment.CommentId
+            : null;
+
+    private string NameOf(string? channelId) => _channels.FirstOrDefault(c => c.Id == channelId)?.Name ?? "";
+
+    protected override void OnInitialized() => Player.Changed += OnPlayerChanged;
+
+    private void OnPlayerChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Player.Changed -= OnPlayerChanged;
+
+    // ---- routing and loading ----
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_channelsLoaded)
+        {
+            _channels = (await Channels.GetChannelsAsync()).ToList();
+            _channelsLoaded = true;
+        }
+
+        var target = ChannelId ?? DefaultChannelId;
+        if (_channels.All(c => c.Id != target))
+        {
+            // Unknown channel (for example a custom one after a refresh in the mock): fall back to home.
+            Nav.NavigateTo("/", replace: true);
+            return;
+        }
+        if (target == _loadedChannelId) return;
+
+        _channelId = target;
+        await LoadChannelAsync();
+    }
+
+    private async Task LoadChannelAsync()
+    {
+        var id = _channelId;
+        _loadedChannelId = id;
+        _feedStatus = LoadStatus.Loading;
+        StateHasChanged();
+        try
+        {
+            var episodes = await Feeds.GetEpisodesAsync(id);
+            if (id != _channelId) return; // user moved on while loading
+
+            _episodes = episodes;
+            _feedStatus = LoadStatus.Ready;
+
+            var changed = _selected is null || episodes.All(e => e.Id != _selected.Id);
+            if (changed) _selected = episodes.FirstOrDefault();
+            if (Player.Episode is null && _selected is not null) await Player.LoadAsync(_selected);
+            if (changed) await LoadStoryAsync();
+        }
+        catch (Exception)
+        {
+            // FeedException or anything unexpected: the list shows a friendly error with Retry.
+            if (id == _channelId)
+            {
+                _episodes = Array.Empty<Episode>();
+                _feedStatus = LoadStatus.Error;
+            }
+        }
+    }
+
+    private async Task LoadStoryAsync()
+    {
+        var episode = _selected;
+        if (episode is null) { _storyLoading = false; return; }
+
+        _storyLoading = true;
+        StateHasChanged();
+        try { await Feeds.GetStoryAsync(episode.Id); }
+        catch (Exception) { Toasts.Show("Couldn't load this story. Try again."); }
+        if (_selected?.Id == episode.Id) _storyLoading = false;
+    }
+
+    // ---- navigation handlers ----
+
+    private void SelectChannel(string id) => Nav.NavigateTo($"/c/{Uri.EscapeDataString(id)}");
+
+    private async Task SelectEpisode(Episode episode)
+    {
+        _selected = episode;
+        _showReader = true;
+        await LoadStoryAsync();
+    }
+
+    private void BackToList() => _showReader = false;
+
+    // ---- reader ----
+
+    private async Task SetFontSize(int px)
+    {
+        Settings.Current.FontSize = Math.Clamp(px, 14, 28);
+        await Settings.SaveAsync();
+    }
+
+    private async Task ToggleSave()
+    {
+        var episode = _selected;
+        if (episode is null) return;
+        var saved = !episode.IsSaved;
+        try
+        {
+            await EpisodeStates.SetSavedAsync(episode.Id, saved);
+            episode.IsSaved = saved;
+            foreach (var e in _episodes.Where(e => e.Id == episode.Id)) e.IsSaved = saved;
+        }
+        catch (Exception)
+        {
+            Toasts.Show("Couldn't update this episode. Try again.");
+        }
+    }
+
+    // ---- playback ----
+
+    private async Task PlayEpisode(Episode episode)
+    {
+        if (Player.Episode?.Id == episode.Id) Player.Toggle();
+        else await Player.PlayEpisodeAsync(episode);
+    }
+
+    private async Task PlayFromComment(string commentId)
+    {
+        if (_selected is not null) await Player.PlayFromCommentAsync(_selected, commentId);
+    }
+
+    private async Task SetMode(NarrateMode mode)
+    {
+        Settings.Current.Mode = mode;
+        await Settings.SaveAsync();
+        await Player.RebuildQueueAsync();
+    }
+
+    // ---- import ----
+
+    private void OpenImport(string url) => _importUrl = url;
+    private void CloseImport() => _importUrl = null;
+
+    private async Task ConfirmImport(FeedPreview preview)
+    {
+        try
+        {
+            var channel = await Channels.AddAsync(preview);
+            _channels.Add(channel);
+            _importUrl = null;
+            Toasts.Show($"Imported {channel.Name}");
+            SelectChannel(channel.Id);
+        }
+        catch (Exception)
+        {
+            Toasts.Show("Couldn't import this feed. Try again.");
+        }
+    }
+
+    // ---- remove channel ----
+
+    private void AskRemove(Channel channel) => _removing = channel;
+    private void CancelRemove() => _removing = null;
+
+    private async Task ConfirmRemove()
+    {
+        var channel = _removing;
+        if (channel is null) return;
+        _removing = null;
+        try
+        {
+            var playingHere = Player.Episode?.ChannelId == channel.Id;
+            await Channels.RemoveAsync(channel.Id);
+            _channels.RemoveAll(c => c.Id == channel.Id);
+
+            if (_channelId == channel.Id)
+            {
+                _showReader = false;
+                SelectChannel(DefaultChannelId);
+            }
+            if (playingHere)
+            {
+                var first = (await Feeds.GetEpisodesAsync(DefaultChannelId)).FirstOrDefault();
+                if (first is not null) await Player.LoadAsync(first);
+            }
+            Toasts.Show($"Removed {channel.Name}");
+        }
+        catch (Exception)
+        {
+            Toasts.Show("Couldn't remove this channel. Try again.");
+        }
+    }
+}

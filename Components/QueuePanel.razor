@@ -1,0 +1,39 @@
+<div class="flex flex-col border border-line bg-surface shadow-2xl shadow-black/50 @Class">
+    <div class="flex items-center justify-between border-b border-line px-4 py-3">
+        <h2 class="text-sm font-bold text-fg">Queue <span class="font-normal text-muted">· @Queue.Count @(Queue.Count == 1 ? "segment" : "segments")</span></h2>
+        <button type="button" @onclick="OnClose" aria-label="Close queue" class="@IconBtn"><Icon Size="14" D="@IconPaths.Close" /></button>
+    </div>
+    <ul class="flex-1 space-y-1 overflow-y-auto p-2">
+        @if (Queue.Count == 0)
+        {
+            <li class="px-3 py-6 text-center text-sm text-muted">Queue finished.</li>
+        }
+        @for (var i = 0; i < Queue.Count; i++)
+        {
+            var index = i;
+            var s = Queue[i];
+            var current = i == CurrentIndex;
+            <li class="flex items-center gap-2 rounded-lg border-l-2 py-2 pr-2 pl-3 @(current ? "border-l-accent bg-raised" : "border-l-transparent hover:bg-raised")">
+                <button type="button" @onclick="() => OnGoTo.InvokeAsync(index)" class="min-w-0 flex-1 text-left">
+                    <p class="truncate text-sm font-medium @(current ? "text-fg" : "text-body")">@(s.Kind == SegmentKind.Story ? s.Title : s.Author)</p>
+                    <p class="truncate text-xs text-muted">@(s.Kind == SegmentKind.Story ? "Story" : s.Text) · @Format.Clock(s.Seconds)</p>
+                </button>
+                <button type="button" class="@IconBtn" @onclick="() => OnMove.InvokeAsync((index, -1))" disabled="@(i == 0)" aria-label="Move up"><Icon Size="14" D="@IconPaths.ChevronUp" /></button>
+                <button type="button" class="@IconBtn" @onclick="() => OnMove.InvokeAsync((index, 1))" disabled="@(i == Queue.Count - 1)" aria-label="Move down"><Icon Size="14" D="@IconPaths.ChevronDown" /></button>
+                <button type="button" class="@IconBtn" @onclick="() => OnRemove.InvokeAsync(index)" aria-label="Remove"><Icon Size="14" D="@IconPaths.Close" /></button>
+            </li>
+        }
+    </ul>
+</div>
+
+@code {
+    private const string IconBtn = "flex h-7 w-7 items-center justify-center rounded-full text-muted hover:bg-line hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent";
+
+    [Parameter, EditorRequired] public IReadOnlyList<Segment> Queue { get; set; } = Array.Empty<Segment>();
+    [Parameter] public int CurrentIndex { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public EventCallback<int> OnGoTo { get; set; }
+    [Parameter] public EventCallback<int> OnRemove { get; set; }
+    [Parameter] public EventCallback<(int Index, int Delta)> OnMove { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+}

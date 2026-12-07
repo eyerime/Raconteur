@@ -1,0 +1,20 @@
+<header class="border-b border-line bg-surface px-4 pt-4 pb-3 md:px-6">
+    <div class="flex items-center justify-between gap-6 md:justify-start">
+        <div class="flex items-center gap-2 text-fg">
+            <img src="logo.png" alt="" width="32" height="32" class="h-8 w-8 rounded-full" />
+            <span class="text-lg font-bold tracking-tight text-fg">Raconteur</span>
+        </div>
+        <ImportField OnOpen="OnImport" />
+        <button type="button" @onclick='() => OnImport.InvokeAsync("")'
+                class="h-9 rounded-full bg-accent px-4 text-sm font-semibold text-white hover:bg-accent-hover md:hidden">+ Import</button>
+    </div>
+    <ChannelSwitcher Channels="Channels" ActiveId="@ActiveId" OnSelect="OnSelect" OnRemove="OnRemove" />
+</header>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Channel> Channels { get; set; } = Array.Empty<Channel>();
+    [Parameter] public string ActiveId { get; set; } = "";
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+    [Parameter] public EventCallback<Channel> OnRemove { get; set; }
+    [Parameter] public EventCallback<string> OnImport { get; set; }
+}

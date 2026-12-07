@@ -1,0 +1,13 @@
+<div class="flex flex-col items-center gap-3 px-6 py-10 text-center @Class">
+    <span class="flex h-12 w-12 items-center justify-center rounded-full bg-raised text-muted"><Icon Size="22" D="@IconPath" /></span>
+    <p class="text-sm text-muted">@Text</p>
+    <button type="button" @onclick="OnAction" class="@Ui.RetryBtn">@ActionLabel</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string IconPath { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter, EditorRequired] public string ActionLabel { get; set; } = "";
+    [Parameter] public EventCallback OnAction { get; set; }
+    [Parameter] public string? Class { get; set; }
+}

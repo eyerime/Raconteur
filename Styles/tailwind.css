@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+/* Design tokens from the Figma export. Used as bg-canvas, text-muted, border-line, etc. */
+@theme {
+  --color-canvas: #0B1416;        /* page background */
+  --color-surface: #131F23;       /* panels, header, player */
+  --color-raised: #1A282D;        /* cards, inputs, hover/selected rows */
+  --color-line: #223237;          /* borders, dividers */
+  --color-fg: #F2F4F5;            /* primary text */
+  --color-muted: #8BA2AD;         /* secondary text */
+  --color-body: #D5DCE0;          /* story and comment body text */
+  --color-accent: #FF4500;        /* Reddit orange, used sparingly */
+  --color-accent-hover: #D93900;
+  --color-danger: #F28B82;        /* error text and icons */
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-fg);
+  }
+}
+
+/* Skeleton shimmer from the Figma export */
+.skeleton {
+  background: linear-gradient(90deg, #1a282d 0%, #223237 50%, #1a282d 100%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; background: #1a282d; }
+}

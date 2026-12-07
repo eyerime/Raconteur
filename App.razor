@@ -1,0 +1,15 @@
+<Router AppAssembly="typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+    </Found>
+    <NotFound>
+        <PageTitle>Not found · Raconteur</PageTitle>
+        <LayoutView Layout="typeof(MainLayout)">
+            <div class="flex h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
+                <h1 class="text-2xl font-bold text-fg">Page not found</h1>
+                <p class="text-sm text-muted">That page doesn't exist. Head back to your feeds.</p>
+                <a href="/" class="@Ui.PrimaryBtn inline-flex items-center">Back to Raconteur</a>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>
