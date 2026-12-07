@@ -7,9 +7,17 @@ window.raconteurNarrator = (function () {
   var dotnet = null;
   var currentGen = -1;
   var keepAlive = []; // hold references so utterances are not garbage collected mid-speech
+  var silentTimer = null;
 
   function supported() {
     return !!synth && typeof SpeechSynthesisUtterance !== "undefined";
+  }
+
+  function clearSilent() {
+    if (silentTimer !== null) {
+      clearTimeout(silentTimer);
+      silentTimer = null;
+    }
   }
 
   function notify(method) {
@@ -52,6 +60,28 @@ window.raconteurNarrator = (function () {
     return out;
   }
 
+  // Silent playback loop when muted (volume === 0). Ensures 100% silence even on Linux
+  // speech-dispatcher / espeak-ng (which ignores utterance.volume = 0) while still advancing progress.
+  function runSilentChunks(gen, chunks, starts, total, first, rate) {
+    var idx = first;
+    var safeRate = Math.max(0.25, Number(rate) || 1);
+
+    function step() {
+      if (gen !== currentGen) return;
+      if (idx >= chunks.length) {
+        notify("OnEnd", gen);
+        return;
+      }
+      notify("OnChunkStart", gen, starts[idx] / total);
+      var words = chunks[idx].split(/\s+/).filter(Boolean).length;
+      var ms = Math.max(400, Math.round((words * 400) / safeRate));
+      idx++;
+      silentTimer = setTimeout(step, ms);
+    }
+
+    step();
+  }
+
   return {
     init: function (ref) {
       dotnet = ref;
@@ -66,11 +96,20 @@ window.raconteurNarrator = (function () {
     },
 
     // Speaks `text` starting at `fraction` (0..1) of its characters. Reports each chunk start and the end.
-    speak: async function (gen, text, rate, voiceUri, fraction) {
+    speak: async function (gen, text, rate, volume, voiceUri, fraction) {
       if (!supported()) throw new Error("unsupported");
       currentGen = gen;
+      clearSilent();
+
+      var wasBusy = synth.speaking || synth.pending;
       synth.cancel();
       synth.resume(); // a cancel after pause() can leave the engine paused
+
+      // Brief settle after cancel prevents Windows Chrome/Edge from dropping the next utterance.
+      if (wasBusy) {
+        await new Promise(function (r) { setTimeout(r, 30); });
+        if (gen !== currentGen) return;
+      }
 
       var chunks = splitText(text);
       if (!chunks.length) { notify("OnEnd", gen); return; }
@@ -79,6 +118,13 @@ window.raconteurNarrator = (function () {
       chunks.forEach(function (c) { starts.push(total); total += c.length; });
       var first = 0;
       for (var k = 0; k < chunks.length; k++) if (starts[k] / total <= fraction) first = k;
+
+      var vol = typeof volume === "number" && isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1;
+      if (vol <= 0.001) {
+        keepAlive = [];
+        runSilentChunks(gen, chunks, starts, total, first, rate);
+        return;
+      }
 
       var voice = null;
       if (voiceUri) {
@@ -91,6 +137,7 @@ window.raconteurNarrator = (function () {
       for (let i = first; i < chunks.length; i++) {
         var u = new SpeechSynthesisUtterance(chunks[i]);
         u.rate = rate;
+        u.volume = vol;
         if (voice) { u.voice = voice; u.lang = voice.lang; }
         u.onstart = function () { if (gen === currentGen) notify("OnChunkStart", gen, starts[i] / total); };
         u.onend = function () { if (gen === currentGen && i === chunks.length - 1) notify("OnEnd", gen); };
@@ -104,10 +151,14 @@ window.raconteurNarrator = (function () {
       }
     },
 
-    pause: function () { if (supported()) synth.pause(); },
+    pause: function () {
+      clearSilent();
+      if (supported()) synth.pause();
+    },
     resume: function () { if (supported()) synth.resume(); },
     cancel: function () {
       currentGen = -1;
+      clearSilent();
       keepAlive = [];
       if (supported()) { synth.cancel(); synth.resume(); }
     }

@@ -21,9 +21,19 @@
 
     protected override async Task OnInitializedAsync()
     {
+        base.OnInitialized();
+        Settings.Changed += OnSettingsChanged;
         var all = await Narrator.GetVoicesAsync();
         _voices = Curate(all);
         _loaded = true;
+    }
+
+    private void OnSettingsChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public override void Dispose()
+    {
+        Settings.Changed -= OnSettingsChanged;
+        base.Dispose();
     }
 
     private static readonly string[] Preferred = { "natural", "neural", "online", "google", "premium", "enhanced" };
@@ -52,14 +62,14 @@
     {
         var i = Array.IndexOf(Speeds, Settings.Current.PlaybackSpeed);
         Settings.Current.PlaybackSpeed = Speeds[(i + 1) % Speeds.Length];
-        await Settings.SaveAsync();
+        try { await Settings.SaveAsync(); } catch { /* local setting still takes effect */ }
         Player.ApplySettings();
     }
 
     private async Task OnVoiceChangedAsync(ChangeEventArgs e)
     {
         Settings.Current.Voice = e.Value?.ToString() ?? string.Empty;
-        await Settings.SaveAsync();
+        try { await Settings.SaveAsync(); } catch { /* local setting still takes effect */ }
         Player.ApplySettings();
     }
 }

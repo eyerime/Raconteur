@@ -1,0 +1,4 @@
+project_id = "xdagvnhkjwkjpyxkqvkt"
+
+[functions.feed-proxy]
+verify_jwt = false

@@ -1,0 +1,127 @@
+@inherits PlayerAwareComponent
+@inject ISettingsService Settings
+
+<div class="flex items-center gap-1.5 @Class" @onwheel="OnWheelAsync" @onwheel:preventDefault>
+    <button type="button" @onclick="ToggleMuteAsync"
+            aria-label="@(VolumePercent == 0 ? "Unmute" : "Mute")"
+            title="@(VolumePercent == 0 ? "Unmute" : $"Mute ({VolumePercent}%)")"
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg">
+        <Icon Size="18" D="@VolumeIcon" />
+    </button>
+    <div class="group relative flex h-8 items-center @SliderWidthClass" title="@(VolumePercent == 0 ? "Muted" : $"{VolumePercent}%")">
+        <div class="relative h-1 w-full rounded-full bg-line">
+            <div class="h-full rounded-full bg-fg transition-colors group-hover:bg-accent group-focus-within:bg-accent"
+                 style="width:@(VolumePercent)%"></div>
+            <div class="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                 style="left:@(VolumePercent)%"></div>
+        </div>
+        <input type="range" min="0" max="100" step="1" value="@VolumePercent"
+               @oninput="OnInput" @onchange="OnCommitAsync"
+               aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@VolumePercent"
+               class="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+    </div>
+</div>
+
+@code {
+    private double _lastNonZero = 1.0;
+    private CancellationTokenSource? _dragApplyCts;
+
+    [Parameter] public string Class { get; set; } = "";
+    [Parameter] public string SliderWidthClass { get; set; } = "w-24";
+
+    private int VolumePercent => (int)Math.Round(Math.Clamp(Settings.Current.Volume, 0.0, 1.0) * 100);
+
+    private string VolumeIcon =>
+        VolumePercent == 0 ? IconPaths.VolumeMute
+        : VolumePercent <= 50 ? IconPaths.VolumeLow
+        : IconPaths.VolumeHigh;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        if (Settings.Current.Volume > 0) _lastNonZero = Settings.Current.Volume;
+        Settings.Changed += OnSettingsChanged;
+    }
+
+    private void OnSettingsChanged()
+    {
+        if (Settings.Current.Volume > 0) _lastNonZero = Settings.Current.Volume;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public override void Dispose()
+    {
+        _dragApplyCts?.Cancel();
+        _dragApplyCts?.Dispose();
+        Settings.Changed -= OnSettingsChanged;
+        base.Dispose();
+    }
+
+    private void OnInput(ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var pct))
+        {
+            var vol = Math.Clamp(pct / 100.0, 0.0, 1.0);
+            if (vol > 0) _lastNonZero = vol;
+            Settings.Current.Volume = vol;
+            _ = DebouncedApplyDuringDragAsync();
+        }
+    }
+
+    private async Task DebouncedApplyDuringDragAsync()
+    {
+        _dragApplyCts?.Cancel();
+        _dragApplyCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _dragApplyCts = cts;
+        try
+        {
+            await Task.Delay(150, cts.Token);
+            Player.ApplySettings();
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task OnCommitAsync(ChangeEventArgs e)
+    {
+        _dragApplyCts?.Cancel();
+        if (double.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var pct))
+        {
+            var vol = Math.Clamp(pct / 100.0, 0.0, 1.0);
+            if (vol > 0) _lastNonZero = vol;
+            Settings.Current.Volume = vol;
+        }
+        await PersistAndApplyAsync();
+    }
+
+    private async Task OnWheelAsync(WheelEventArgs e)
+    {
+        var step = e.DeltaY < 0 ? 0.05 : -0.05;
+        var next = Math.Clamp(Math.Round((Settings.Current.Volume + step) * 100) / 100.0, 0.0, 1.0);
+        if (Math.Abs(next - Settings.Current.Volume) < 0.001) return;
+        if (next > 0) _lastNonZero = next;
+        Settings.Current.Volume = next;
+        await PersistAndApplyAsync();
+    }
+
+    private async Task ToggleMuteAsync()
+    {
+        _dragApplyCts?.Cancel();
+        if (Settings.Current.Volume > 0)
+        {
+            _lastNonZero = Settings.Current.Volume;
+            Settings.Current.Volume = 0;
+        }
+        else
+        {
+            Settings.Current.Volume = _lastNonZero > 0 ? _lastNonZero : 1.0;
+        }
+        await PersistAndApplyAsync();
+    }
+
+    private async Task PersistAndApplyAsync()
+    {
+        try { await Settings.SaveAsync(); } catch { /* local setting still takes effect */ }
+        Player.ApplySettings();
+    }
+}

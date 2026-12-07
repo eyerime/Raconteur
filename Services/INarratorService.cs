@@ -20,7 +20,7 @@ public interface INarratorService
     Task InitializeAsync();
     Task<IReadOnlyList<VoiceInfo>> GetVoicesAsync();
     /// <exception cref="Models.NarratorException">When speech is unavailable.</exception>
-    Task SpeakAsync(int generation, string text, double rate, string? voiceUri, double startFraction);
+    Task SpeakAsync(int generation, string text, double rate, double volume, string? voiceUri, double startFraction);
     Task PauseAsync();
     Task ResumeAsync();
     Task CancelAsync();

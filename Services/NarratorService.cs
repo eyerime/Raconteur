@@ -37,14 +37,14 @@ public sealed class NarratorService(IJSRuntime js) : INarratorService, IDisposab
         catch (Exception) { return Array.Empty<VoiceInfo>(); }
     }
 
-    public async Task SpeakAsync(int generation, string text, double rate, string? voiceUri, double startFraction)
+    public async Task SpeakAsync(int generation, string text, double rate, double volume, string? voiceUri, double startFraction)
     {
         await InitializeAsync();
         if (!IsSupported)
             throw new NarratorException("This browser can't read aloud. Try Chrome, Edge or Firefox.");
         try
         {
-            await js.InvokeVoidAsync("raconteurNarrator.speak", generation, text, rate, voiceUri, startFraction);
+            await js.InvokeVoidAsync("raconteurNarrator.speak", generation, text, rate, Math.Clamp(volume, 0.0, 1.0), voiceUri, startFraction);
         }
         catch (JSException ex)
         {

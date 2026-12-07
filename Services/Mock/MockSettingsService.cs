@@ -5,5 +5,7 @@ namespace Raconteur.Services.Mock;
 public sealed class MockSettingsService : ISettingsService
 {
     public UserSettings Current { get; } = new();
-    public Task SaveAsync() => Task.CompletedTask; // persisted to Supabase in segment 3
+    public event Action? Changed { add { } remove { } }
+    public Task LoadAsync() => Task.CompletedTask;
+    public Task SaveAsync() => Task.CompletedTask;
 }

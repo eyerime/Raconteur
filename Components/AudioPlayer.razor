@@ -26,6 +26,7 @@
             <TransportControls />
             <div class="flex items-center justify-end gap-3">
                 <PlayerOptions />
+                <VolumeControl />
                 <button type="button" @onclick="ToggleQueue" aria-expanded="@(_queueOpen ? "true" : "false")"
                         class="flex h-8 items-center gap-2 rounded-full border border-line px-3 text-sm @(_queueOpen ? "bg-line text-fg" : "bg-raised text-muted hover:bg-line hover:text-fg")">
                     <Icon Size="14" D="@IconPaths.Queue" /> Queue
@@ -78,7 +79,8 @@
                     <div class="mt-2 flex justify-between text-xs text-muted"><span>@Format.Clock(Player.Elapsed)</span><span>@Format.Clock(Total)</span></div>
                 </div>
                 <div class="flex justify-center"><TransportControls /></div>
-                <div class="flex items-center justify-center gap-3"><PlayerOptions /></div>
+                <div class="flex flex-wrap items-center justify-center gap-3"><PlayerOptions /></div>
+                <div class="flex justify-center"><VolumeControl SliderWidthClass="w-44" /></div>
             </div>
             @if (_sheet)
             {

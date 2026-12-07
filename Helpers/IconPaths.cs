@@ -21,4 +21,7 @@ public static class IconPaths
     public const string Next = "M5 4l10 8-10 8zM19 5v14";
     public const string Back15 = "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5";
     public const string Fwd15 = "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5";
+    public const string VolumeHigh = "M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14";
+    public const string VolumeLow = "M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07";
+    public const string VolumeMute = "M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6";
 }

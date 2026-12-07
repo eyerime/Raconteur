@@ -295,7 +295,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         try
         {
             var voice = string.IsNullOrEmpty(_settings.Current.Voice) ? null : _settings.Current.Voice;
-            await _narrator.SpeakAsync(gen, seg.Narration, _settings.Current.PlaybackSpeed, voice, _progress);
+            await _narrator.SpeakAsync(gen, seg.Narration, _settings.Current.PlaybackSpeed, _settings.Current.Volume, voice, _progress);
         }
         catch (NarratorException ex)
         {

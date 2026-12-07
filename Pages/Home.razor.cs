@@ -55,14 +55,29 @@ public partial class Home : IDisposable
     {
         if (!_channelsLoaded)
         {
-            _channels = (await Channels.GetChannelsAsync()).ToList();
+            try
+            {
+                var channelsTask = Channels.GetChannelsAsync();
+                var settingsTask = Settings.LoadAsync();
+                await Task.WhenAll(channelsTask, settingsTask);
+                _channels = channelsTask.Result.ToList();
+            }
+            catch (Exception)
+            {
+                _channels =
+                [
+                    new("nosleep", "r/nosleep", true),
+                    new("tifu", "r/TIFU", true),
+                    new("aita", "r/AmItheAsshole", true),
+                ];
+                Toasts.Show("Couldn't sync channels. Check your connection.");
+            }
             _channelsLoaded = true;
         }
 
         var target = ChannelId ?? DefaultChannelId;
         if (_channels.All(c => c.Id != target))
         {
-            // Unknown channel (for example a custom one after a refresh in the mock): fall back to home.
             Nav.NavigateTo("/", replace: true);
             return;
         }
@@ -132,7 +147,8 @@ public partial class Home : IDisposable
     private async Task SetFontSize(int px)
     {
         Settings.Current.FontSize = Math.Clamp(px, 14, 28);
-        await Settings.SaveAsync();
+        try { await Settings.SaveAsync(); }
+        catch (Exception) { Toasts.Show("Couldn't save font size."); }
     }
 
     private async Task ToggleSave()
@@ -168,7 +184,8 @@ public partial class Home : IDisposable
     private async Task SetMode(NarrateMode mode)
     {
         Settings.Current.Mode = mode;
-        await Settings.SaveAsync();
+        try { await Settings.SaveAsync(); }
+        catch (Exception) { Toasts.Show("Couldn't save narration preference."); }
         await Player.RebuildQueueAsync();
     }
 
