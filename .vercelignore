@@ -1,0 +1,13 @@
+bin/
+obj/
+publish/
+tools/
+skills/
+.git/
+.vs/
+.idea/
+.env*
+wwwroot/appsettings.json
+wwwroot/css/app.css
+supabase/.temp/
+supabase/.branches/

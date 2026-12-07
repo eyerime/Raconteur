@@ -20,3 +20,5 @@ wwwroot/css/app.css
 
 ## Publish output
 publish/
+.vercel
+.env*
