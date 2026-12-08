@@ -58,6 +58,43 @@ const FETCH_TIMEOUT_MS = 12_000;
 const MAX_REDIRECTS = 3;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const EPISODES_CACHE_TTL_MS = 5 * 60 * 1000;
+const STORY_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 100;
+const RETRY_BASE_DELAY_MS = 300;
+
+interface CacheEntry {
+  value: unknown;
+  expiresAt: number;
+}
+
+const responseCache = new Map<string, CacheEntry>();
+
+async function withCache<T>(key: string, ttlMs: number, loader: () => Promise<T>): Promise<T> {
+  const now = Date.now();
+  const existing = responseCache.get(key);
+  if (existing && existing.expiresAt > now) {
+    responseCache.delete(key);
+    responseCache.set(key, existing);
+    return existing.value as T;
+  }
+  if (existing) responseCache.delete(key);
+
+  const value = await loader();
+  const saveNow = Date.now();
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, v] of responseCache) {
+      if (v.expiresAt <= saveNow) responseCache.delete(k);
+    }
+    while (responseCache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = responseCache.keys().next().value;
+      if (!oldest) break;
+      responseCache.delete(oldest);
+    }
+  }
+  responseCache.set(key, { value, expiresAt: saveNow + ttlMs });
+  return value;
+}
 
 const DEFAULT_SUBREDDITS: Record<string, string> = {
   nosleep: "nosleep",
@@ -187,13 +224,12 @@ function parseIpv6Hextets(raw: string): number[] | null {
 
 function isPrivateOrReservedIpv6(raw: string): boolean {
   const h = parseIpv6Hextets(raw);
-  if (!h) return true; // Fail closed on malformed IPv6 literal
+  if (!h) return true;
 
   const isAllZero = h.every((x) => x === 0);
   if (isAllZero) return true; // ::/128
   if (h.slice(0, 7).every((x) => x === 0) && h[7] === 1) return true; // ::1/128
 
-  // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96) or NAT64 (64:ff9b::/96)
   const isV4Mapped = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && (h[5] === 0xffff || h[5] === 0);
   const isNat64 = h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
   if (isV4Mapped || isNat64) {
@@ -201,7 +237,6 @@ function isPrivateOrReservedIpv6(raw: string): boolean {
     return isPrivateOrReservedIpv4Octets(octets);
   }
 
-  // 6to4 (2002::/16) embeds IPv4 in h[1], h[2]
   if (h[0] === 0x2002) {
     const octets = [h[1] >> 8, h[1] & 0xff, h[2] >> 8, h[2] & 0xff];
     if (isPrivateOrReservedIpv4Octets(octets)) return true;
@@ -336,6 +371,35 @@ async function fetchWithTimeout(url: string, accept: string, timeoutMs = FETCH_T
   }
 }
 
+function computeRetryDelayMs(res: Response, attempt: number): number {
+  const retryAfter = res.headers.get("retry-after");
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (!Number.isNaN(secs) && secs >= 0) {
+      return Math.min(2000, Math.max(100, secs * 1000));
+    }
+  }
+  return RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+}
+
+async function fetchWithRetry(
+  url: string,
+  accept: string,
+  timeoutMs = FETCH_TIMEOUT_MS,
+  maxRetries = 2,
+): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetchWithTimeout(url, accept, timeoutMs);
+    if ((res.status === 429 || (res.status >= 500 && res.status <= 599)) && attempt < maxRetries) {
+      const delayMs = computeRetryDelayMs(res, attempt);
+      await res.body?.cancel().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      continue;
+    }
+    return res;
+  }
+}
+
 function assertAllowedContentType(res: Response, expected: "feed" | "json"): void {
   const raw = res.headers.get("content-type") ?? "";
   const mediaType = raw.split(";")[0].trim().toLowerCase();
@@ -417,6 +481,16 @@ function extractRedditPostId(episodeId: string, link?: string): string | null {
     if (linkMatch) return linkMatch[1];
   }
   return null;
+}
+
+function buildRedditPostJsonUrl(postId: string, link?: string): string {
+  if (link) {
+    const match = link.match(/^https?:\/\/(?:www\.|old\.|new\.)?reddit\.com(\/r\/[A-Za-z0-9_]+\/comments\/[A-Za-z0-9]+[^?#]*)/i);
+    if (match) {
+      return `https://www.reddit.com${match[1].replace(/\/$/, "")}.json?limit=60&depth=4&raw_json=1`;
+    }
+  }
+  return `https://www.reddit.com/comments/${encodeURIComponent(postId)}.json?limit=60&depth=4&raw_json=1`;
 }
 
 function decodeEntities(text: string): string {
@@ -558,13 +632,16 @@ function mapRedditPost(p: Record<string, unknown>, subreddit: string, channelId:
 async function fetchRedditEpisodes(subreddit: string, channelId: string): Promise<{ name: string; episodes: EpisodeDto[] }> {
   try {
     const arcticUrl = `https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=${encodeURIComponent(subreddit)}&limit=18&sort=desc`;
-    const res = await fetchWithTimeout(arcticUrl, "application/json", 8000);
+    const res = await fetchWithRetry(arcticUrl, "application/json", 8000, 1);
     if (res.ok) {
       const payload = await readJsonWithLimit(res) as { data?: unknown };
       const rows = payload?.data;
       if (Array.isArray(rows)) {
-        const episodes = rows
-          .map((p: Record<string, unknown>) => mapRedditPost(p, subreddit, channelId))
+        const sorted = [...rows].sort(
+          (a, b) => Number((b as Record<string, unknown>)?.created_utc ?? 0) - Number((a as Record<string, unknown>)?.created_utc ?? 0),
+        );
+        const episodes = sorted
+          .map((p) => mapRedditPost(p as Record<string, unknown>, subreddit, channelId))
           .filter((e): e is EpisodeDto => e !== null && e.paragraphs.length > 0);
         if (episodes.length > 0) return { name: `r/${subreddit}`, episodes };
       }
@@ -577,7 +654,7 @@ async function fetchRedditEpisodes(subreddit: string, channelId: string): Promis
 
   try {
     const jsonUrl = `https://www.reddit.com/r/${encodeURIComponent(subreddit)}/hot.json?limit=18&raw_json=1`;
-    const res = await fetchWithTimeout(jsonUrl, "application/json", 4000);
+    const res = await fetchWithRetry(jsonUrl, "application/json", 5000, 1);
     if (res.ok) {
       const payload = await readJsonWithLimit(res) as { data?: { children?: unknown[] } };
       const children = payload?.data?.children;
@@ -587,6 +664,26 @@ async function fetchRedditEpisodes(subreddit: string, channelId: string): Promis
           .filter((e): e is EpisodeDto => e !== null);
         if (episodes.length > 0) return { name: `r/${subreddit}`, episodes };
       }
+    } else {
+      await res.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall through to Reddit Atom RSS
+  }
+
+  try {
+    const rssUrl = `https://www.reddit.com/r/${encodeURIComponent(subreddit)}/.rss`;
+    const res = await fetchWithRetry(
+      rssUrl,
+      "application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+      5000,
+      1,
+    );
+    if (res.ok) {
+      assertAllowedContentType(res, "feed");
+      const xml = await readTextWithLimit(res);
+      const parsed = parseXmlFeed(xml, rssUrl, channelId);
+      if (parsed.episodes.length > 0) return parsed;
     } else {
       await res.body?.cancel().catch(() => {});
     }
@@ -697,7 +794,7 @@ async function fetchFeedByUrl(rawUrl: string, channelId: string): Promise<{ name
     return { name: res.name, url: parsedUrl.toString(), episodes: res.episodes };
   }
 
-  const res = await fetchWithTimeout(
+  const res = await fetchWithRetry(
     parsedUrl.toString(),
     "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
   );
@@ -720,24 +817,50 @@ async function fetchRedditStory(episodeId: string, link?: string): Promise<Episo
     throw new ProxyError("This story could not be found.", 404);
   }
 
-  const arcticUrl = `https://arctic-shift.photon-reddit.com/api/posts/ids?ids=${encodeURIComponent(postId)}`;
-  const res = await fetchWithTimeout(arcticUrl, "application/json");
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => {});
-    throw new ProxyError("Couldn't load this story. Try again.", 502);
-  }
-  const payload = await readJsonWithLimit(res) as { data?: unknown[] };
-  const p = payload?.data?.[0] as Record<string, unknown> | undefined;
-  if (!p) {
-    throw new ProxyError("This story could not be found.", 404);
+  try {
+    const arcticUrl = `https://arctic-shift.photon-reddit.com/api/posts/ids?ids=${encodeURIComponent(postId)}`;
+    const res = await fetchWithRetry(arcticUrl, "application/json", 8000, 1);
+    if (res.ok) {
+      const payload = await readJsonWithLimit(res) as { data?: unknown[] };
+      const p = payload?.data?.[0] as Record<string, unknown> | undefined;
+      if (p) {
+        const sub = String(p.subreddit ?? "reddit");
+        const mapped = mapRedditPost(p, sub, sub.toLowerCase());
+        if (mapped) return { ...mapped, id: episodeId };
+      }
+    } else {
+      await res.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall through to direct Reddit JSON
   }
 
-  const sub = String(p.subreddit ?? "reddit");
-  const mapped = mapRedditPost(p, sub, sub.toLowerCase());
-  if (!mapped) {
-    throw new ProxyError("This story could not be found.", 404);
+  try {
+    const jsonUrl = buildRedditPostJsonUrl(postId, link);
+    const res = await fetchWithRetry(jsonUrl, "application/json", 5000, 1);
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => {});
+      throw new ProxyError("This story could not be found.", 404);
+    }
+    if (res.ok) {
+      const payload = await readJsonWithLimit(res) as Array<{ data?: { children?: Array<{ data?: Record<string, unknown> }> } }>;
+      const p = payload?.[0]?.data?.children?.[0]?.data;
+      if (!p) {
+        throw new ProxyError("This story could not be found.", 404);
+      }
+      const sub = String(p.subreddit ?? "reddit");
+      const mapped = mapRedditPost(p, sub, sub.toLowerCase());
+      if (!mapped) {
+        throw new ProxyError("This story could not be found.", 404);
+      }
+      return { ...mapped, id: episodeId };
+    }
+    await res.body?.cancel().catch(() => {});
+  } catch (err) {
+    if (err instanceof ProxyError && err.status === 404) throw err;
   }
-  return { ...mapped, id: episodeId };
+
+  throw new ProxyError("Couldn't load this story. Try again.", 502);
 }
 
 function flattenRedditComments(children: unknown[], episodeId: string, postAuthor: string): CommentDto[] {
@@ -795,16 +918,41 @@ async function fetchRedditComments(episodeId: string, link?: string): Promise<Co
   const postId = extractRedditPostId(episodeId, link);
   if (!postId) return [];
 
-  const arcticUrl = `https://arctic-shift.photon-reddit.com/api/comments/tree?link_id=${encodeURIComponent(postId)}&limit=60`;
-  const res = await fetchWithTimeout(arcticUrl, "application/json");
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => {});
-    throw new ProxyError("Comments failed to load. The story is still available.", 502);
+  try {
+    const arcticUrl = `https://arctic-shift.photon-reddit.com/api/comments/tree?link_id=${encodeURIComponent(postId)}&limit=60`;
+    const res = await fetchWithRetry(arcticUrl, "application/json", 8000, 1);
+    if (res.ok) {
+      const payload = await readJsonWithLimit(res) as { data?: unknown };
+      const rootChildren = payload?.data;
+      if (Array.isArray(rootChildren)) {
+        return flattenRedditComments(rootChildren, episodeId, "");
+      }
+    } else {
+      await res.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Fall through to direct Reddit JSON
   }
-  const payload = await readJsonWithLimit(res) as { data?: unknown };
-  const rootChildren = payload?.data;
-  if (!Array.isArray(rootChildren)) return [];
-  return flattenRedditComments(rootChildren, episodeId, "");
+
+  try {
+    const jsonUrl = buildRedditPostJsonUrl(postId, link);
+    const res = await fetchWithRetry(jsonUrl, "application/json", 5000, 1);
+    if (res.ok) {
+      const payload = await readJsonWithLimit(res) as Array<{ data?: { children?: unknown[] } }>;
+      const postData = payload?.[0]?.data?.children?.[0] as { data?: { author?: unknown } } | undefined;
+      const postAuthor = String(postData?.data?.author ?? "");
+      const rootChildren = payload?.[1]?.data?.children;
+      if (Array.isArray(rootChildren)) {
+        return flattenRedditComments(rootChildren, episodeId, postAuthor);
+      }
+    } else {
+      await res.body?.cancel().catch(() => {});
+    }
+  } catch {
+    // Throw clean error below
+  }
+
+  throw new ProxyError("Comments failed to load. The story is still available.", 502);
 }
 
 Deno.serve(async (req: Request) => {
@@ -833,38 +981,49 @@ Deno.serve(async (req: Request) => {
       const channelUrl = typeof body?.channelUrl === "string" ? body.channelUrl.trim() : "";
 
       if (DEFAULT_SUBREDDITS[channelId]) {
-        const data = await fetchRedditEpisodes(DEFAULT_SUBREDDITS[channelId], channelId);
+        const data = await withCache(`episodes:${channelId}`, EPISODES_CACHE_TTL_MS, () =>
+          fetchRedditEpisodes(DEFAULT_SUBREDDITS[channelId], channelId),
+        );
         return jsonResponse({ episodes: data.episodes }, 200, cors);
       }
       if (!channelUrl) {
         throw new ProxyError("Missing channel feed URL.", 400);
       }
-      const data = await fetchFeedByUrl(channelUrl, channelId);
+      const data = await withCache(`episodes:${channelId}:${channelUrl}`, EPISODES_CACHE_TTL_MS, () =>
+        fetchFeedByUrl(channelUrl, channelId),
+      );
       return jsonResponse({ episodes: data.episodes }, 200, cors);
     }
 
     if (action === "story") {
       const episodeId = String(body?.episodeId ?? "").trim();
       const link = typeof body?.link === "string" ? body.link : undefined;
-      const episode = await fetchRedditStory(episodeId, link);
+      const episode = await withCache(`story:${episodeId}`, STORY_CACHE_TTL_MS, () =>
+        fetchRedditStory(episodeId, link),
+      );
       return jsonResponse({ episode }, 200, cors);
     }
 
     if (action === "preview") {
-      const rawUrl = String(body?.url ?? "");
-      const data = await fetchFeedByUrl(rawUrl, "preview");
-      const items: PreviewItemDto[] = data.episodes.slice(0, 8).map((e) => ({
-        title: e.title,
-        author: e.author,
-        minutes: e.minutes,
-      }));
-      return jsonResponse({ name: data.name, url: data.url, items }, 200, cors);
+      const rawUrl = String(body?.url ?? "").trim();
+      const preview = await withCache(`preview:${rawUrl}`, EPISODES_CACHE_TTL_MS, async () => {
+        const data = await fetchFeedByUrl(rawUrl, "preview");
+        const items: PreviewItemDto[] = data.episodes.slice(0, 8).map((e) => ({
+          title: e.title,
+          author: e.author,
+          minutes: e.minutes,
+        }));
+        return { name: data.name, url: data.url, items };
+      });
+      return jsonResponse(preview, 200, cors);
     }
 
     if (action === "comments") {
       const episodeId = String(body?.episodeId ?? "").trim();
       const link = typeof body?.link === "string" ? body.link : undefined;
-      const comments = await fetchRedditComments(episodeId, link);
+      const comments = await withCache(`comments:${episodeId}`, STORY_CACHE_TTL_MS, () =>
+        fetchRedditComments(episodeId, link),
+      );
       return jsonResponse({ comments }, 200, cors);
     }
 
