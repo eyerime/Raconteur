@@ -31,6 +31,7 @@ public partial class Home : IDisposable
     [Inject] private IFeedService Feeds { get; set; } = default!;
     [Inject] private IEpisodeStateService EpisodeStates { get; set; } = default!;
     [Inject] private ISettingsService Settings { get; set; } = default!;
+    [Inject] private IHostDigestService HostDigest { get; set; } = default!;
     [Inject] private IPlayerService Player { get; set; } = default!;
     [Inject] private IToastService Toasts { get; set; } = default!;
     [Inject] private NavigationManager Nav { get; set; } = default!;
@@ -39,6 +40,9 @@ public partial class Home : IDisposable
 
     private string? _activeChannelName => _channels.FirstOrDefault(c => c.Id == _channelId)?.Name;
 
+    private HostDigest? ActiveDigest =>
+        _selected is null ? null : HostDigest.GetDigest(_selected.Id);
+
     private string? ActiveCommentId =>
         _selected is not null && Player.Episode?.Id == _selected.Id && Player.CurrentSegment?.Kind == SegmentKind.Comment
             ? Player.CurrentSegment.CommentId
@@ -46,6 +50,16 @@ public partial class Home : IDisposable
 
     private (int Start, int End)? ActiveStoryRange =>
         _selected is not null && Player.Episode?.Id == _selected.Id && Player.Started && Player.CurrentSegment?.Kind == SegmentKind.Story
+            ? Player.ActiveRange
+            : null;
+
+    private (int Start, int End)? ActiveRecapRange =>
+        _selected is not null && Player.Episode?.Id == _selected.Id && Player.Started && Player.CurrentSegment?.Kind == SegmentKind.Recap
+            ? Player.ActiveRange
+            : null;
+
+    private (int Start, int End)? ActiveDigestRange =>
+        _selected is not null && Player.Episode?.Id == _selected.Id && Player.Started && Player.CurrentSegment?.Kind == SegmentKind.CommentsDigest
             ? Player.ActiveRange
             : null;
 
@@ -58,7 +72,13 @@ public partial class Home : IDisposable
         _channels.FirstOrDefault(c => c.Id == channelId)?.Name
         ?? (string.IsNullOrWhiteSpace(channelId) || channelId.StartsWith("custom-", StringComparison.Ordinal) ? "Saved" : channelId);
 
-    protected override void OnInitialized() => Player.Changed += OnPlayerChanged;
+    protected override void OnInitialized()
+    {
+        Player.Changed += OnPlayerChanged;
+        HostDigest.Changed += OnHostChanged;
+    }
+
+    private void OnHostChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void OnPlayerChanged()
     {
@@ -71,7 +91,11 @@ public partial class Home : IDisposable
         _ = InvokeAsync(StateHasChanged);
     }
 
-    public void Dispose() => Player.Changed -= OnPlayerChanged;
+    public void Dispose()
+    {
+        Player.Changed -= OnPlayerChanged;
+        HostDigest.Changed -= OnHostChanged;
+    }
 
     // ---- routing and loading ----
 

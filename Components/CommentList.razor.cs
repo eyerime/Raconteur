@@ -30,17 +30,38 @@ public partial class CommentList
     [Parameter] public string? ActiveId { get; set; }
     [Parameter] public (int Start, int End)? ActiveRange { get; set; }
     [Parameter] public bool ActivePaused { get; set; }
+    [Parameter] public HostDigest? Digest { get; set; }
     [Parameter] public EventCallback<string> OnPlay { get; set; }
 
     private Comment? UpdateComment => _all.FirstOrDefault(c => c.IsUpdate);
     private bool ShowReplies => _depth == ReplyDepth.WithReplies && _sort != CommentSort.OpOnly;
+
+    private Dictionary<string, string>? PickReasonMap =>
+        Digest is { IsAiGenerated: true, Picks.Count: > 0 }
+            ? Digest.Picks.GroupBy(p => p.CommentId).ToDictionary(g => g.Key, g => g.First().Reason)
+            : null;
 
     private List<Comment> VisibleComments
     {
         get
         {
             var list = _sort == CommentSort.OpOnly ? _all.Where(c => c.IsOP) : _all.Where(c => c.Depth == 0);
-            return (_sort == CommentSort.New ? list.OrderBy(c => c.Mins) : list.OrderByDescending(c => c.Score)).ToList();
+            if (_sort == CommentSort.New) return list.OrderBy(c => c.Mins).ToList();
+
+            if (_sort == CommentSort.Top && Digest is { IsAiGenerated: true, Picks.Count: > 0 })
+            {
+                var rank = Digest.Picks
+                    .Select((p, idx) => (p.CommentId, idx))
+                    .GroupBy(x => x.CommentId)
+                    .ToDictionary(g => g.Key, g => g.First().idx);
+
+                return list
+                    .OrderBy(c => rank.TryGetValue(c.Id, out var r) ? r : int.MaxValue)
+                    .ThenByDescending(c => c.Score)
+                    .ToList();
+            }
+
+            return list.OrderByDescending(c => c.Score).ToList();
         }
     }
 

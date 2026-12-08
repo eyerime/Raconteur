@@ -19,6 +19,7 @@ public static class ServiceRegistration
         services.AddSingleton<IDomInterop, DomInterop>();
         services.AddSingleton<IToastService, ToastService>();
         services.AddSingleton<INarratorService, NarratorService>();
+        services.AddSingleton<IHostDigestService, HostDigestService>();
         services.AddSingleton<IPlayerService, PlayerQueueService>();
 
         if (supabase.IsConfigured)

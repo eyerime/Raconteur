@@ -1,0 +1,18 @@
+using Raconteur.Models;
+
+namespace Raconteur.Services;
+
+/// <summary>
+/// Produces post-story host recaps, comment digests, and curated comment picks.
+/// When Smart mode (BYOK Gemini) is off, Raconteur behaves as before unless host fallback is active.
+/// </summary>
+public interface IHostDigestService
+{
+    event Action? Changed;
+
+    bool IsHostActive { get; }
+    HostDigest? GetDigest(string episodeId);
+    HostDigest BuildFallback(Episode episode, IReadOnlyList<Comment> comments);
+    void PrepareInBackground(Episode episode, IReadOnlyList<Comment> comments);
+    void ClearCache(string? episodeId = null);
+}

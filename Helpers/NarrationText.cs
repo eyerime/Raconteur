@@ -9,6 +9,8 @@ public sealed record StoryNarration(string Text, int TitleLength, IReadOnlyList<
 
 public sealed record CommentNarration(string Text, int TextStart);
 
+public sealed record HostNarration(string Text, int BodyStart);
+
 /// <summary>Builds the text the speech engine reads, maps offsets back to UI text, and estimates duration.</summary>
 public static class NarrationText
 {
@@ -40,9 +42,25 @@ public static class NarrationText
         return new CommentNarration(prefix + c.Text, prefix.Length);
     }
 
+    public static HostNarration BuildRecap(string recap)
+    {
+        const string prefix = "Here is a quick recap. ";
+        return new HostNarration(prefix + recap, prefix.Length);
+    }
+
+    public static HostNarration BuildDigest(string digest)
+    {
+        const string prefix = "Here is what listeners are saying in the comments. ";
+        return new HostNarration(prefix + digest, prefix.Length);
+    }
+
     public static string ForStory(Episode ep) => BuildStory(ep).Text;
 
     public static string ForComment(Comment c) => BuildComment(c).Text;
+
+    public static string ForRecap(string recap) => BuildRecap(recap).Text;
+
+    public static string ForDigest(string digest) => BuildDigest(digest).Text;
 
     /// <summary>Clips a segment-level range [rangeStart, rangeEnd) onto a local slice [spanStart, spanStart + spanLength).</summary>
     public static (int Start, int End)? Clip((int Start, int End)? range, int spanStart, int spanLength)

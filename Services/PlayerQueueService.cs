@@ -16,6 +16,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
     private readonly ISettingsService _settings;
     private readonly INarratorService _narrator;
     private readonly IEpisodeStateService _states;
+    private readonly IHostDigestService _host;
 
     private List<Segment> _queue = new();
     private int _gen;
@@ -24,15 +25,22 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
     private Task? _ticker;
     private bool _disposed;
 
-    public PlayerQueueService(ICommentService comments, ISettingsService settings, INarratorService narrator, IEpisodeStateService states)
+    public PlayerQueueService(
+        ICommentService comments,
+        ISettingsService settings,
+        INarratorService narrator,
+        IEpisodeStateService states,
+        IHostDigestService host)
     {
         _comments = comments;
         _settings = settings;
         _narrator = narrator;
         _states = states;
+        _host = host;
         _narrator.ChunkStarted += OnChunkStarted;
         _narrator.Ended += OnEnded;
         _narrator.Failed += OnFailed;
+        _host.Changed += OnHostChanged;
     }
 
     public event Action? Changed;
@@ -72,6 +80,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
     public async Task PlayEpisodeAsync(Episode episode)
     {
         await SetEpisodeAsync(episode);
+        TriggerHostPrefetch(episode);
         await SpeakAsync(0);
     }
 
@@ -100,7 +109,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
             return;
         }
 
-        var tops = (await TopCommentsAsync(selected.Id)).ToList();
+        var tops = OrderComments(selected.Id, await AllCommentsAsync(selected.Id)).ToList();
         var start = Math.Max(0, tops.FindIndex(c => c.Id == commentId));
         var mode = _settings.Current.Mode;
         var count = mode == NarrateMode.Off ? 5 : Format.ModeCount(mode);
@@ -146,16 +155,96 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
                 Narration = story, Seconds = NarrationText.EstimateSeconds(story)
             }
         };
+
+        var digest = _host.GetDigest(ep.Id);
+        var useHost = _host.IsHostActive || digest is not null;
         var n = Format.ModeCount(mode);
-        if (n > 0) list.AddRange((await TopCommentsAsync(ep.Id)).Take(n).Select(CommentSegment));
+
+        IReadOnlyList<Comment>? allComments = null;
+        if (useHost || n > 0)
+            allComments = await AllCommentsAsync(ep.Id);
+
+        if (useHost)
+        {
+            digest ??= _host.BuildFallback(ep, allComments ?? Array.Empty<Comment>());
+            var recapNarration = NarrationText.ForRecap(digest.Recap);
+            list.Add(new Segment
+            {
+                Id = $"{ep.Id}-recap",
+                Kind = SegmentKind.Recap,
+                EpisodeId = ep.Id,
+                Title = "Story recap",
+                Author = digest.IsAiGenerated ? "Host · Smart AI" : "Host",
+                Text = digest.Recap,
+                Narration = recapNarration,
+                Seconds = NarrationText.EstimateSeconds(recapNarration)
+            });
+
+            var digestNarration = NarrationText.ForDigest(digest.Digest);
+            list.Add(new Segment
+            {
+                Id = $"{ep.Id}-digest",
+                Kind = SegmentKind.CommentsDigest,
+                EpisodeId = ep.Id,
+                Title = "Comments digest",
+                Author = digest.IsAiGenerated ? "Host · Smart AI" : "Host",
+                Text = digest.Digest,
+                Narration = digestNarration,
+                Seconds = NarrationText.EstimateSeconds(digestNarration)
+            });
+        }
+
+        if (n > 0)
+        {
+            var ordered = OrderComments(ep.Id, allComments ?? Array.Empty<Comment>(), digest);
+            list.AddRange(ordered.Take(n).Select(CommentSegment));
+        }
         return list;
     }
 
-    private async Task<IReadOnlyList<Comment>> TopCommentsAsync(string episodeId)
+    private IReadOnlyList<Comment> OrderComments(string episodeId, IReadOnlyList<Comment> allComments, HostDigest? digest = null)
     {
-        try { return await _comments.GetTopLevelAsync(episodeId); }
+        var topLevel = allComments.Where(c => c.Depth == 0).OrderByDescending(c => c.Score).ToList();
+        digest ??= _host.GetDigest(episodeId);
+        if (digest is null || digest.Picks.Count == 0) return topLevel;
+
+        var byId = topLevel.ToDictionary(c => c.Id);
+        var ordered = new List<Comment>(topLevel.Count);
+        var seen = new HashSet<string>();
+
+        foreach (var pick in digest.Picks)
+        {
+            if (byId.TryGetValue(pick.CommentId, out var c) && seen.Add(c.Id))
+                ordered.Add(c);
+        }
+        foreach (var c in topLevel)
+        {
+            if (seen.Add(c.Id))
+                ordered.Add(c);
+        }
+        return ordered;
+    }
+
+    private async Task<IReadOnlyList<Comment>> AllCommentsAsync(string episodeId)
+    {
+        try { return await _comments.GetCommentsAsync(episodeId); }
         catch (CommentException) { return Array.Empty<Comment>(); } // the story still plays without comments
     }
+
+    private void TriggerHostPrefetch(Episode ep)
+    {
+        if (!_host.IsHostActive) return;
+        _ = PrefetchAsync(ep);
+
+        async Task PrefetchAsync(Episode target)
+        {
+            var comments = await AllCommentsAsync(target.Id);
+            if (Episode?.Id == target.Id)
+                _host.PrepareInBackground(target, comments);
+        }
+    }
+
+    private void OnHostChanged() => _ = RebuildQueueAsync();
 
     private static Segment CommentSegment(Comment c)
     {
@@ -193,7 +282,12 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
             _ = _narrator.ResumeAsync();
             Changed?.Invoke();
         }
-        else _ = SpeakAsync(_progress);
+        else
+        {
+            if (CurrentSegment?.Kind == SegmentKind.Story && Episode is not null)
+                TriggerHostPrefetch(Episode);
+            _ = SpeakAsync(_progress);
+        }
     }
 
     public void Retry() => _ = SpeakAsync(_progress);
@@ -412,5 +506,6 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         _narrator.ChunkStarted -= OnChunkStarted;
         _narrator.Ended -= OnEnded;
         _narrator.Failed -= OnFailed;
+        _host.Changed -= OnHostChanged;
     }
 }

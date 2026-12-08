@@ -25,6 +25,8 @@ public partial class AudioPlayer
         {
             if (Cur is null) return "";
             if (Cur.Kind == SegmentKind.Story) return "Story";
+            if (Cur.Kind == SegmentKind.Recap) return "Story recap";
+            if (Cur.Kind == SegmentKind.CommentsDigest) return "Comments digest";
             var comments = Player.Queue.Where(s => s.Kind == SegmentKind.Comment).ToList();
             return $"Comment {comments.IndexOf(Cur) + 1} of {comments.Count}, {Cur.Author}";
         }
@@ -37,6 +39,8 @@ public partial class AudioPlayer
         : !Player.Started ? "Ready to play"
         : !Player.IsPlaying ? $"Paused · {SegmentLabel}"
         : Cur.Kind == SegmentKind.Story ? "Playing story"
+        : Cur.Kind == SegmentKind.Recap ? "Playing recap"
+        : Cur.Kind == SegmentKind.CommentsDigest ? "Playing comments digest"
         : SegmentLabel;
 
     private void MoveSegment((int Index, int Delta) move) => Player.Move(move.Index, move.Delta);
