@@ -48,9 +48,9 @@ Blazor WebAssembly RSS reader and narrated story player with a dark, Spotify-ins
    npx supabase link --project-ref <PROJECT_REF>
    npx supabase db push --remote
    ```
-3. Deploy the RSS proxy Edge Function:
+3. Deploy the RSS proxy Edge Function (with `verify_jwt = true` in `supabase/config.toml`):
    ```bash
-   npx supabase functions deploy feed-proxy --remote=<PROJECT_REF> --no-verify-jwt
+   npx supabase functions deploy feed-proxy --use-api
    ```
 
 ## Production Build & Vercel Deployment

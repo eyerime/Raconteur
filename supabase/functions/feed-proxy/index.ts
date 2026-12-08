@@ -1,10 +1,57 @@
 import { XMLParser } from "npm:fast-xml-parser@4.5.0";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const ALLOWED_EXACT_ORIGINS = new Set<string>([
+  "https://raconteur-steel.vercel.app",
+  ...(Deno.env.get("ALLOWED_ORIGINS") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
+]);
+
+function isAllowedOrigin(origin: string): boolean {
+  if (ALLOWED_EXACT_ORIGINS.has(origin)) return true;
+  if (/^https:\/\/raconteur-[a-z0-9-]+\.vercel\.app$/i.test(origin)) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+  return false;
+}
+
+function buildCorsHeaders(origin: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+  if (origin && isAllowedOrigin(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
+
+function requireAuthenticatedUser(req: Request): void {
+  const auth = req.headers.get("authorization") ?? "";
+  if (!auth.startsWith("Bearer ")) {
+    throw new ProxyError("Authentication required.", 401);
+  }
+  const token = auth.slice(7).trim();
+  const parts = token.split(".");
+  if (parts.length !== 3) {
+    throw new ProxyError("Authentication required.", 401);
+  }
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))));
+    if (payload?.role !== "authenticated" || typeof payload?.sub !== "string" || payload.sub.length === 0) {
+      throw new ProxyError("Authenticated user session required.", 401);
+    }
+    if (typeof payload?.exp === "number" && payload.exp * 1000 <= Date.now()) {
+      throw new ProxyError("Session expired.", 401);
+    }
+  } catch (err) {
+    if (err instanceof ProxyError) throw err;
+    throw new ProxyError("Authentication required.", 401);
+  }
+}
 
 const USER_AGENT = "web:raconteur:v1.0 (by /u/raconteur_reader)";
 const FETCH_TIMEOUT_MS = 12_000;
@@ -59,10 +106,10 @@ class ProxyError extends Error {
   }
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown, status = 200, cors: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...cors, "Content-Type": "application/json" },
   });
 }
 
@@ -518,15 +565,23 @@ async function fetchRedditComments(episodeId: string, link?: string): Promise<Co
 }
 
 Deno.serve(async (req: Request) => {
+  const origin = req.headers.get("origin");
+  if (origin && !isAllowedOrigin(origin)) {
+    return jsonResponse({ error: "Origin not allowed." }, 403);
+  }
+  const cors = buildCorsHeaders(origin);
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { headers: cors });
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
+    return jsonResponse({ error: "Method not allowed" }, 405, cors);
   }
 
   try {
+    requireAuthenticatedUser(req);
+
     const body = await req.json();
     const action = String(body?.action ?? "");
 
@@ -536,20 +591,20 @@ Deno.serve(async (req: Request) => {
 
       if (DEFAULT_SUBREDDITS[channelId]) {
         const data = await fetchRedditEpisodes(DEFAULT_SUBREDDITS[channelId], channelId);
-        return jsonResponse({ episodes: data.episodes });
+        return jsonResponse({ episodes: data.episodes }, 200, cors);
       }
       if (!channelUrl) {
         throw new ProxyError("Missing channel feed URL.", 400);
       }
       const data = await fetchFeedByUrl(channelUrl, channelId);
-      return jsonResponse({ episodes: data.episodes });
+      return jsonResponse({ episodes: data.episodes }, 200, cors);
     }
 
     if (action === "story") {
       const episodeId = String(body?.episodeId ?? "").trim();
       const link = typeof body?.link === "string" ? body.link : undefined;
       const episode = await fetchRedditStory(episodeId, link);
-      return jsonResponse({ episode });
+      return jsonResponse({ episode }, 200, cors);
     }
 
     if (action === "preview") {
@@ -560,21 +615,21 @@ Deno.serve(async (req: Request) => {
         author: e.author,
         minutes: e.minutes,
       }));
-      return jsonResponse({ name: data.name, url: data.url, items });
+      return jsonResponse({ name: data.name, url: data.url, items }, 200, cors);
     }
 
     if (action === "comments") {
       const episodeId = String(body?.episodeId ?? "").trim();
       const link = typeof body?.link === "string" ? body.link : undefined;
       const comments = await fetchRedditComments(episodeId, link);
-      return jsonResponse({ comments });
+      return jsonResponse({ comments }, 200, cors);
     }
 
-    return jsonResponse({ error: "Unknown proxy action." }, 400);
+    return jsonResponse({ error: "Unknown proxy action." }, 400, cors);
   } catch (err) {
     if (err instanceof ProxyError) {
-      return jsonResponse({ error: err.message }, err.status);
+      return jsonResponse({ error: err.message }, err.status, cors);
     }
-    return jsonResponse({ error: "Feed proxy request failed. Try again." }, 500);
+    return jsonResponse({ error: "Feed proxy request failed. Try again." }, 500, cors);
   }
 });
