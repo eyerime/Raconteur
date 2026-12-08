@@ -26,7 +26,7 @@
                 </div>
                 <input id="smart-api-key" type="password" value="@_apiKey" @oninput="OnKeyInput"
                        autocomplete="off" spellcheck="false" disabled="@_testing"
-                       placeholder="AIza…"
+                       placeholder="AIza… or AQ.…"
                        class="mt-1.5 h-10 w-full rounded-full border border-line bg-raised px-4 text-sm text-fg placeholder:text-muted outline-none focus:border-accent" />
                 <p class="mt-1.5 text-xs text-muted">Stored in your browser's localStorage only. Sent directly to Google via x-goog-api-key.</p>
             </div>
@@ -38,13 +38,13 @@
                        placeholder="@SmartSettingsService.DefaultModel"
                        class="mt-1.5 h-10 w-full rounded-full border border-line bg-raised px-4 text-sm text-fg placeholder:text-muted outline-none focus:border-accent" />
                 <datalist id="smart-model-options">
-                    @foreach (var opt in SmartSettingsService.SuggestedModels)
+                    @foreach (var opt in ModelChoices)
                     {
                         <option value="@opt"></option>
                     }
                 </datalist>
                 <div class="mt-2 flex flex-wrap gap-1.5">
-                    @foreach (var opt in SmartSettingsService.SuggestedModels)
+                    @foreach (var opt in ModelChoices)
                     {
                         var modelOption = opt;
                         var selected = string.Equals(_model.Trim(), modelOption, StringComparison.OrdinalIgnoreCase);
@@ -97,6 +97,12 @@
     private bool _testing;
     private string? _statusText;
     private bool _statusOk;
+    private List<string> _discoveredModels = new();
+
+    private IEnumerable<string> ModelChoices =>
+        _discoveredModels.Count > 0
+            ? _discoveredModels
+            : SmartSettingsService.SuggestedModels;
 
     protected override void OnInitialized()
     {
@@ -129,6 +135,8 @@
         var result = await Gemini.TestKeyAsync(_apiKey, _model);
         _statusOk = result.Ok;
         _statusText = result.Message;
+        if (result.AvailableModels is { Count: > 0 })
+            _discoveredModels = result.AvailableModels.ToList();
         _testing = false;
     }
 

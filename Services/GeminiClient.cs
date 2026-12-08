@@ -7,7 +7,7 @@ using Raconteur.Models;
 
 namespace Raconteur.Services;
 
-public sealed record SmartKeyTestResult(bool Ok, string Message);
+public sealed record SmartKeyTestResult(bool Ok, string Message, IReadOnlyList<string>? AvailableModels = null);
 
 public enum GeminiFailureKind
 {
@@ -39,10 +39,13 @@ public interface IGeminiClient
 public sealed class GeminiClient(HttpClient http) : IGeminiClient
 {
     private const string EndpointPrefix = "https://generativelanguage.googleapis.com/v1beta/models/";
-    private const string ModelsListUrl = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=25";
+    private const string ModelsListUrl = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100";
     private const int MaxStoryChars = 10000;
     private const int MaxCommentsSent = 40;
     private const int MaxCommentChars = 420;
+
+    private static readonly string[] ExcludedModelMarkers =
+        ["-tts", "-image", "-live", "embedding", "robotics", "computer-use", "deep-research", "nano-banana", "transcribe"];
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -100,7 +103,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         try
         {
             HttpStatusCode lastStatus = 0;
-            string? apiStatus = null;
+            ApiErrorDto? apiError = null;
 
             for (var attempt = 0; attempt < 2; attempt++)
             {
@@ -131,7 +134,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                     return new SmartKeyTestResult(true, $"Key verified with {cleanModel}.");
                 }
 
-                apiStatus = await TryReadErrorStatusAsync(res, timeout.Token);
+                apiError = await TryReadErrorAsync(res, timeout.Token);
                 if (attempt == 0 && res.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
                 {
                     await Task.Delay(700, ct);
@@ -146,16 +149,21 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
             if (lastStatus == (HttpStatusCode)429)
                 return new SmartKeyTestResult(false, "Quota exceeded for this key. Try again later.");
 
-            // Check /v1beta/models to verify key validity and surface available model IDs if the chosen model failed (404/5xx).
+            // Check /v1beta/models to verify key validity and surface text-capable model IDs for this key.
             var available = await TryListAvailableModelsAsync(cleanKey, ct);
             if (available.KeyValid)
             {
-                var suggestion = available.Models.Count > 0
-                    ? $" Available models include: {string.Join(", ", available.Models.Take(3))}."
+                var detail = string.IsNullOrWhiteSpace(apiError?.Message)
+                    ? $"HTTP {(int)lastStatus}"
+                    : ClampText(apiError.Message, 140);
+                var picked = available.Models.Take(5).ToList();
+                var suggestion = picked.Count > 0
+                    ? $" Pick an available model below ({string.Join(", ", picked)})."
                     : "";
-                return lastStatus == HttpStatusCode.NotFound
-                    ? new SmartKeyTestResult(false, $"Key is valid, but model \"{cleanModel}\" was not found.{suggestion}")
-                    : new SmartKeyTestResult(false, $"Key is valid, but \"{cleanModel}\" returned HTTP {(int)lastStatus}{(apiStatus is null ? "" : $" ({apiStatus})")}.{suggestion}");
+                return new SmartKeyTestResult(
+                    false,
+                    $"Key is valid, but \"{cleanModel}\" failed: {detail}.{suggestion}",
+                    picked);
             }
 
             return lastStatus == HttpStatusCode.NotFound
@@ -310,12 +318,12 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         }
     }
 
-    private async Task<string?> TryReadErrorStatusAsync(HttpResponseMessage res, CancellationToken ct)
+    private async Task<ApiErrorDto?> TryReadErrorAsync(HttpResponseMessage res, CancellationToken ct)
     {
         try
         {
             var err = await res.Content.ReadFromJsonAsync<ErrorEnvelope>(JsonOpts, ct);
-            return err?.Error?.Status;
+            return err?.Error;
         }
         catch
         {
@@ -338,8 +346,9 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
             var ids = payload?.Models?
                 .Where(m => m.SupportedGenerationMethods?.Contains("generateContent", StringComparer.OrdinalIgnoreCase) == true)
                 .Select(m => SmartSettingsService.NormalizeModel(m.Name))
-                .Where(id => id.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
+                .Where(IsTextDigestCandidate)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(ModelPriority)
                 .ToList() ?? new();
             return (true, ids);
         }
@@ -348,6 +357,23 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
             return (false, new());
         }
     }
+
+    private static bool IsTextDigestCandidate(string id)
+    {
+        if (!id.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)) return false;
+        foreach (var marker in ExcludedModelMarkers)
+        {
+            if (id.Contains(marker, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return true;
+    }
+
+    private static int ModelPriority(string id) =>
+        id.Equals("gemini-flash-latest", StringComparison.OrdinalIgnoreCase) ? 100
+        : id.Contains("flash-lite", StringComparison.OrdinalIgnoreCase) ? 90
+        : id.Contains("flash", StringComparison.OrdinalIgnoreCase) ? 80
+        : id.Contains("hydrogen", StringComparison.OrdinalIgnoreCase) ? 70
+        : 10;
 
     internal static string BuildPrompt(Episode episode, IReadOnlyList<Comment> comments)
     {
@@ -512,6 +538,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
     private sealed class ApiErrorDto
     {
         public string? Status { get; set; }
+        public string? Message { get; set; }
     }
 
     private sealed class ModelsListResponse
