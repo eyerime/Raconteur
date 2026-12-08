@@ -55,6 +55,9 @@ function requireAuthenticatedUser(req: Request): void {
 
 const USER_AGENT = "web:raconteur:v1.0 (by /u/raconteur_reader)";
 const FETCH_TIMEOUT_MS = 12_000;
+const MAX_REDIRECTS = 3;
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const DEFAULT_SUBREDDITS: Record<string, string> = {
   nosleep: "nosleep",
@@ -113,6 +116,133 @@ function jsonResponse(body: unknown, status = 200, cors: Record<string, string> 
   });
 }
 
+function parseIpv4Octets(ip: string): number[] | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    octets.push(n);
+  }
+  return octets;
+}
+
+function isPrivateOrReservedIpv4Octets(octets: number[]): boolean {
+  const [a, b, c] = octets;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24
+  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET-1
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 TEST-NET-3
+  if (a >= 224) return true; // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
+  return false;
+}
+
+function parseIpv6Hextets(raw: string): number[] | null {
+  const stripped = raw.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (!stripped.includes(":")) return null;
+
+  let working = stripped;
+  const lastColon = working.lastIndexOf(":");
+  const tail = working.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const octets = parseIpv4Octets(tail);
+    if (!octets) return null;
+    const h1 = ((octets[0] << 8) | octets[1]).toString(16);
+    const h2 = ((octets[2] << 8) | octets[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${h1}:${h2}`;
+  }
+
+  const dblIdx = working.indexOf("::");
+  if (dblIdx !== -1 && working.indexOf("::", dblIdx + 2) !== -1) return null;
+
+  const [leftRaw, rightRaw] = dblIdx === -1 ? [working, null] : [working.slice(0, dblIdx), working.slice(dblIdx + 2)];
+  const left = leftRaw ? leftRaw.split(":") : [];
+  const right = rightRaw ? rightRaw.split(":") : [];
+
+  if (dblIdx === -1 && left.length !== 8) return null;
+  const total = left.length + right.length;
+  if (dblIdx !== -1 && total >= 8) return null;
+
+  const missing = dblIdx === -1 ? 0 : 8 - total;
+  const full = [...left, ...Array(missing).fill("0"), ...right];
+  if (full.length !== 8) return null;
+
+  const hextets: number[] = [];
+  for (const h of full) {
+    if (!/^[0-9a-f]{1,4}$/.test(h)) return null;
+    hextets.push(parseInt(h, 16));
+  }
+  return hextets;
+}
+
+function isPrivateOrReservedIpv6(raw: string): boolean {
+  const h = parseIpv6Hextets(raw);
+  if (!h) return true; // Fail closed on malformed IPv6 literal
+
+  const isAllZero = h.every((x) => x === 0);
+  if (isAllZero) return true; // ::/128
+  if (h.slice(0, 7).every((x) => x === 0) && h[7] === 1) return true; // ::1/128
+
+  // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96) or NAT64 (64:ff9b::/96)
+  const isV4Mapped = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && (h[5] === 0xffff || h[5] === 0);
+  const isNat64 = h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
+  if (isV4Mapped || isNat64) {
+    const octets = [h[6] >> 8, h[6] & 0xff, h[7] >> 8, h[7] & 0xff];
+    return isPrivateOrReservedIpv4Octets(octets);
+  }
+
+  // 6to4 (2002::/16) embeds IPv4 in h[1], h[2]
+  if (h[0] === 0x2002) {
+    const octets = [h[1] >> 8, h[1] & 0xff, h[2] >> 8, h[2] & 0xff];
+    if (isPrivateOrReservedIpv4Octets(octets)) return true;
+  }
+
+  if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
+  if ((h[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return true; // 2001:db8::/32 documentation
+  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // 100::/64 discard
+
+  return false;
+}
+
+function isBlockedHostOrIp(rawHost: string): boolean {
+  const host = rawHost.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  if (!host) return true;
+
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+
+  if (host.includes(":")) {
+    return isPrivateOrReservedIpv6(host);
+  }
+
+  const ipv4 = parseIpv4Octets(host);
+  if (ipv4) {
+    return isPrivateOrReservedIpv4Octets(ipv4);
+  }
+
+  return !host.includes(".");
+}
+
 function validatePublicHttpUrl(raw: string): URL {
   let url: URL;
   try {
@@ -125,47 +255,152 @@ function validatePublicHttpUrl(raw: string): URL {
     throw new ProxyError("Only http:// and https:// feed URLs are supported.", 400);
   }
 
-  const host = url.hostname.toLowerCase();
-  if (
-    !host.includes(".") ||
-    host === "localhost" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "0.0.0.0" ||
-    host.startsWith("127.") ||
-    host.startsWith("10.") ||
-    host.startsWith("192.168.") ||
-    host.startsWith("169.254.") ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    host.startsWith("[::1]") ||
-    host.startsWith("[fe80:") ||
-    host.startsWith("[fc") ||
-    host.startsWith("[fd")
-  ) {
+  if (url.username || url.password) {
+    throw new ProxyError("Feed URLs with embedded credentials are not supported.", 400);
+  }
+
+  if (isBlockedHostOrIp(url.hostname)) {
     throw new ProxyError("That feed URL cannot be fetched from the server.", 400);
   }
 
   return url;
 }
 
+async function assertPublicDns(hostname: string): Promise<void> {
+  const host = hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  if (host.includes(":") || parseIpv4Octets(host)) return;
+
+  const resolveDns = (Deno as unknown as {
+    resolveDns?: (query: string, recordType: "A" | "AAAA") => Promise<string[]>;
+  }).resolveDns;
+  if (typeof resolveDns !== "function") return;
+
+  const results = await Promise.allSettled([
+    resolveDns(host, "A"),
+    resolveDns(host, "AAAA"),
+  ]);
+
+  for (const result of results) {
+    if (result.status !== "fulfilled" || !Array.isArray(result.value)) continue;
+    for (const ip of result.value) {
+      if (isBlockedHostOrIp(String(ip))) {
+        throw new ProxyError("That feed URL cannot be fetched from the server.", 400);
+      }
+    }
+  }
+}
+
 async function fetchWithTimeout(url: string, accept: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let currentUrl = url;
+
   try {
-    return await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent": USER_AGENT,
-        "Accept": accept,
-      },
-    });
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const parsed = validatePublicHttpUrl(currentUrl);
+      await assertPublicDns(parsed.hostname);
+
+      const res = await fetch(parsed.toString(), {
+        signal: controller.signal,
+        redirect: "manual",
+        headers: {
+          "User-Agent": USER_AGENT,
+          "Accept": accept,
+        },
+      });
+
+      if (!REDIRECT_STATUSES.has(res.status)) {
+        return res;
+      }
+
+      await res.body?.cancel().catch(() => {});
+      const location = res.headers.get("location");
+      if (!location) {
+        throw new ProxyError("Feed returned an invalid redirect.", 502);
+      }
+      if (hop === MAX_REDIRECTS) {
+        throw new ProxyError("This feed redirected too many times.", 502);
+      }
+      currentUrl = new URL(location, parsed).toString();
+    }
+
+    throw new ProxyError("This feed redirected too many times.", 502);
   } catch (err) {
+    if (err instanceof ProxyError) throw err;
     if (err instanceof DOMException && err.name === "AbortError") {
       throw new ProxyError("The feed took too long to respond. Try again.", 504);
     }
     throw new ProxyError("Couldn't reach this feed right now. Try again.", 502);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function assertAllowedContentType(res: Response, expected: "feed" | "json"): void {
+  const raw = res.headers.get("content-type") ?? "";
+  const mediaType = raw.split(";")[0].trim().toLowerCase();
+  if (!mediaType) return;
+
+  if (expected === "json") {
+    if (mediaType === "application/json" || mediaType === "text/json" || mediaType.endsWith("+json")) {
+      return;
+    }
+    throw new ProxyError("Upstream server returned an unexpected response type.", 502);
+  }
+
+  if (
+    mediaType.includes("xml") ||
+    mediaType.includes("rss") ||
+    mediaType.includes("atom") ||
+    mediaType === "text/plain" ||
+    mediaType === "application/json" ||
+    mediaType.endsWith("+xml") ||
+    mediaType.endsWith("+json")
+  ) {
+    return;
+  }
+
+  throw new ProxyError("This URL didn't return an RSS or Atom feed.", 400);
+}
+
+async function readTextWithLimit(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<string> {
+  const contentLength = res.headers.get("content-length");
+  if (contentLength && Number(contentLength) > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new ProxyError("This feed response is too large (over 2 MB).", 413);
+  }
+
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ProxyError("This feed response is too large (over 2 MB).", 413);
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function readJsonWithLimit(res: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<unknown> {
+  assertAllowedContentType(res, "json");
+  const text = await readTextWithLimit(res, maxBytes);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ProxyError("Upstream server returned invalid JSON.", 502);
   }
 }
 
@@ -325,7 +560,7 @@ async function fetchRedditEpisodes(subreddit: string, channelId: string): Promis
     const arcticUrl = `https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=${encodeURIComponent(subreddit)}&limit=18&sort=desc`;
     const res = await fetchWithTimeout(arcticUrl, "application/json", 8000);
     if (res.ok) {
-      const payload = await res.json();
+      const payload = await readJsonWithLimit(res) as { data?: unknown };
       const rows = payload?.data;
       if (Array.isArray(rows)) {
         const episodes = rows
@@ -333,6 +568,8 @@ async function fetchRedditEpisodes(subreddit: string, channelId: string): Promis
           .filter((e): e is EpisodeDto => e !== null && e.paragraphs.length > 0);
         if (episodes.length > 0) return { name: `r/${subreddit}`, episodes };
       }
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
   } catch {
     // Fall through to direct Reddit JSON
@@ -342,14 +579,16 @@ async function fetchRedditEpisodes(subreddit: string, channelId: string): Promis
     const jsonUrl = `https://www.reddit.com/r/${encodeURIComponent(subreddit)}/hot.json?limit=18&raw_json=1`;
     const res = await fetchWithTimeout(jsonUrl, "application/json", 4000);
     if (res.ok) {
-      const payload = await res.json();
+      const payload = await readJsonWithLimit(res) as { data?: { children?: unknown[] } };
       const children = payload?.data?.children;
       if (Array.isArray(children)) {
         const episodes = children
-          .map((c: Record<string, unknown>) => mapRedditPost(c?.data as Record<string, unknown>, subreddit, channelId))
+          .map((c) => mapRedditPost((c as Record<string, unknown>)?.data as Record<string, unknown>, subreddit, channelId))
           .filter((e): e is EpisodeDto => e !== null);
         if (episodes.length > 0) return { name: `r/${subreddit}`, episodes };
       }
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
   } catch {
     // Throw clean error below
@@ -463,9 +702,11 @@ async function fetchFeedByUrl(rawUrl: string, channelId: string): Promise<{ name
     "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
   );
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
     throw new ProxyError(`Couldn't load this feed (HTTP ${res.status}). Check the URL and try again.`, 502);
   }
-  const xml = await res.text();
+  assertAllowedContentType(res, "feed");
+  const xml = await readTextWithLimit(res);
   const parsed = parseXmlFeed(xml, parsedUrl.toString(), channelId);
   if (parsed.episodes.length === 0) {
     throw new ProxyError("This feed has no episodes yet.", 400);
@@ -482,9 +723,10 @@ async function fetchRedditStory(episodeId: string, link?: string): Promise<Episo
   const arcticUrl = `https://arctic-shift.photon-reddit.com/api/posts/ids?ids=${encodeURIComponent(postId)}`;
   const res = await fetchWithTimeout(arcticUrl, "application/json");
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
     throw new ProxyError("Couldn't load this story. Try again.", 502);
   }
-  const payload = await res.json();
+  const payload = await readJsonWithLimit(res) as { data?: unknown[] };
   const p = payload?.data?.[0] as Record<string, unknown> | undefined;
   if (!p) {
     throw new ProxyError("This story could not be found.", 404);
@@ -556,9 +798,10 @@ async function fetchRedditComments(episodeId: string, link?: string): Promise<Co
   const arcticUrl = `https://arctic-shift.photon-reddit.com/api/comments/tree?link_id=${encodeURIComponent(postId)}&limit=60`;
   const res = await fetchWithTimeout(arcticUrl, "application/json");
   if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
     throw new ProxyError("Comments failed to load. The story is still available.", 502);
   }
-  const payload = await res.json();
+  const payload = await readJsonWithLimit(res) as { data?: unknown };
   const rootChildren = payload?.data;
   if (!Array.isArray(rootChildren)) return [];
   return flattenRedditComments(rootChildren, episodeId, "");
