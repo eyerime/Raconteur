@@ -1,5 +1,5 @@
 <aside class="@(Visible ? "flex" : "hidden") min-h-0 w-full shrink-0 flex-col bg-surface md:flex md:w-[360px] md:border-r md:border-line">
-    <FilterTabs @bind-Value="_filter" />
+    <FilterTabs Value="Filter" ValueChanged="OnFilterChanged" />
     <div class="px-4 pb-3">
         <label class="relative block">
             <span class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted"><Icon Size="14" D="@IconPaths.Search" /></span>
@@ -17,21 +17,21 @@
         }
         else if (Status == LoadStatus.Error)
         {
-            <ErrorState Message="This feed failed to load." OnRetry="OnRetry" />
+            <ErrorState Message="@(Filter == EpisodeFilter.Saved ? "Couldn't load saved stories." : "This feed failed to load.")" OnRetry="OnRetry" />
         }
         else if (Shown.Count == 0)
         {
-            @if (Items.Count == 0)
-            {
-                <EmptyState IconPath="@IconPaths.Inbox" Text="No episodes in this channel yet." ActionLabel="Refresh feed" OnAction="OnRetry" />
-            }
-            else if (_query.Trim().Length > 0)
+            @if (_query.Trim().Length > 0)
             {
                 <EmptyState IconPath="@IconPaths.Search" Text="@NoResultsText" ActionLabel="Clear search" OnAction="ClearSearch" />
             }
-            else if (_filter == EpisodeFilter.Saved)
+            else if (Filter == EpisodeFilter.Saved)
             {
                 <EmptyState IconPath="@IconPaths.Bookmark" Text="Nothing saved yet." ActionLabel="Show all episodes" OnAction="ShowAll" />
+            }
+            else if (Items.Count == 0)
+            {
+                <EmptyState IconPath="@IconPaths.Inbox" Text="No episodes in this channel yet." ActionLabel="Refresh feed" OnAction="OnRetry" />
             }
             else
             {
@@ -43,7 +43,8 @@
             @foreach (var item in Shown)
             {
                 var ep = item;
-                <EpisodeRow @key="ep.Id" Ep="ep" Selected="@(ep.Id == SelectedId)" Playing="@(Playing && ep.Id == PlayingId)"
+                var channelLabel = Filter == EpisodeFilter.Saved ? ChannelNameOf?.Invoke(ep.ChannelId) : null;
+                <EpisodeRow @key="ep.Id" Ep="ep" ChannelLabel="@channelLabel" Selected="@(ep.Id == SelectedId)" Playing="@(Playing && ep.Id == PlayingId)"
                             OnSelect="() => OnSelect.InvokeAsync(ep)" OnPlay="() => OnPlay.InvokeAsync(ep)" />
             }
         }
@@ -51,12 +52,14 @@
 </aside>
 
 @code {
-    private EpisodeFilter _filter = EpisodeFilter.All;
     private string _query = string.Empty;
 
     [Parameter] public bool Visible { get; set; } = true;
+    [Parameter] public EpisodeFilter Filter { get; set; } = EpisodeFilter.All;
+    [Parameter] public EventCallback<EpisodeFilter> FilterChanged { get; set; }
     [Parameter] public LoadStatus Status { get; set; }
     [Parameter] public IReadOnlyList<Episode> Items { get; set; } = Array.Empty<Episode>();
+    [Parameter] public Func<string?, string>? ChannelNameOf { get; set; }
     [Parameter] public string? SelectedId { get; set; }
     [Parameter] public string? PlayingId { get; set; }
     [Parameter] public bool Playing { get; set; }
@@ -70,7 +73,7 @@
         {
             var q = _query.Trim();
             return Items.Where(e =>
-                    (_filter == EpisodeFilter.All || (_filter == EpisodeFilter.Unplayed ? !e.IsListened : e.IsSaved))
+                    (Filter == EpisodeFilter.All || (Filter == EpisodeFilter.Unplayed ? !e.IsListened : e.IsSaved))
                     && (q.Length == 0 || $"{e.Title} {e.Author}".Contains(q, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
         }
@@ -78,6 +81,7 @@
 
     private string NoResultsText => $"No results for “{_query.Trim()}”.";
 
+    private Task OnFilterChanged(EpisodeFilter next) => FilterChanged.InvokeAsync(next);
     private void ClearSearch() => _query = string.Empty;
-    private void ShowAll() { _filter = EpisodeFilter.All; _query = string.Empty; }
+    private Task ShowAll() { _query = string.Empty; return FilterChanged.InvokeAsync(EpisodeFilter.All); }
 }

@@ -10,9 +10,13 @@
     </div>
 
     <div class="flex min-h-0 flex-1">
-        <EpisodeList Visible="!_showReader" Status="_feedStatus" Items="_episodes" SelectedId="@_selected?.Id"
+        <EpisodeList Visible="!_showReader" Filter="_filter" FilterChanged="OnFilterChanged"
+                     Status="@(_filter == EpisodeFilter.Saved ? _savedStatus : _feedStatus)"
+                     Items="@(_filter == EpisodeFilter.Saved ? _savedEpisodes : _episodes)"
+                     ChannelNameOf="NameOf"
+                     SelectedId="@_selected?.Id"
                      PlayingId="@Player.Episode?.Id" Playing="Player.IsPlaying"
-                     OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnRetry="LoadChannelAsync" />
+                     OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnRetry="RetryCurrentListAsync" />
 
         <StoryReader Visible="_showReader" Loading="_storyLoading" Ep="_selected" ChannelName="@NameOf(_selected?.ChannelId)"
                      FontSize="Settings.Current.FontSize" ActiveRange="@ActiveStoryRange" ActivePaused="@(!Player.IsPlaying)"

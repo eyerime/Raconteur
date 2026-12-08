@@ -23,6 +23,8 @@ public sealed class MockFeedService(MockStore store) : IFeedService
             ?? throw new FeedException("This story could not be found.");
     }
 
+    public Task<Episode> GetStoryAsync(Episode episode) => GetStoryAsync(episode.Id);
+
     public async Task<FeedPreview> PreviewAsync(string url)
     {
         await Task.Delay(800);

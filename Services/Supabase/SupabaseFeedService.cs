@@ -6,9 +6,12 @@ namespace Raconteur.Services.Supabase;
 public sealed class SupabaseFeedService(SupabaseClient client, IChannelService channels) : IFeedService
 {
     private readonly ConcurrentDictionary<string, Episode> _episodeCache = new();
+    private readonly ConcurrentDictionary<string, string> _linkCache = new();
 
     internal string? GetCachedLink(string episodeId) =>
-        _episodeCache.TryGetValue(episodeId, out var ep) ? ep.Link : null;
+        _episodeCache.TryGetValue(episodeId, out var ep) && !string.IsNullOrWhiteSpace(ep.Link)
+            ? ep.Link
+            : _linkCache.GetValueOrDefault(episodeId);
 
     public async Task<IReadOnlyList<Episode>> GetEpisodesAsync(string channelId)
     {
@@ -46,6 +49,7 @@ public sealed class SupabaseFeedService(SupabaseClient client, IChannelService c
                     Paragraphs = dto.Paragraphs
                 };
                 _episodeCache[ep.Id] = ep;
+                if (!string.IsNullOrWhiteSpace(ep.Link)) _linkCache[ep.Id] = ep.Link;
                 list.Add(ep);
             }
             return list;
@@ -64,7 +68,52 @@ public sealed class SupabaseFeedService(SupabaseClient client, IChannelService c
         }
     }
 
-    public async Task<Episode> GetStoryAsync(string episodeId)
+    public Task<Episode> GetStoryAsync(string episodeId) =>
+        GetStoryCoreAsync(episodeId, null, GetCachedLink(episodeId), false, false);
+
+    public async Task<Episode> GetStoryAsync(Episode episode)
+    {
+        if (!string.IsNullOrWhiteSpace(episode.Link))
+            _linkCache[episode.Id] = episode.Link;
+
+        if (_episodeCache.TryGetValue(episode.Id, out var cached) && cached.Paragraphs.Count > 0)
+        {
+            cached.IsSaved = episode.IsSaved;
+            cached.IsListened = episode.IsListened || cached.IsListened;
+            return cached;
+        }
+
+        if (episode.Id.StartsWith("reddit:", StringComparison.Ordinal) ||
+            episode.Link.Contains("reddit.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return await GetStoryCoreAsync(
+                episode.Id,
+                episode.ChannelId,
+                string.IsNullOrWhiteSpace(episode.Link) ? GetCachedLink(episode.Id) : episode.Link,
+                episode.IsSaved,
+                episode.IsListened);
+        }
+
+        if (!string.IsNullOrWhiteSpace(episode.ChannelId))
+        {
+            await GetEpisodesAsync(episode.ChannelId);
+            if (_episodeCache.TryGetValue(episode.Id, out var loaded))
+            {
+                loaded.IsSaved = episode.IsSaved;
+                loaded.IsListened = episode.IsListened || loaded.IsListened;
+                return loaded;
+            }
+        }
+
+        throw new FeedException("This story could not be found.");
+    }
+
+    private async Task<Episode> GetStoryCoreAsync(
+        string episodeId,
+        string? channelId,
+        string? link,
+        bool isSaved,
+        bool isListened)
     {
         if (_episodeCache.TryGetValue(episodeId, out var cached) && cached.Paragraphs.Count > 0)
             return cached;
@@ -73,21 +122,24 @@ public sealed class SupabaseFeedService(SupabaseClient client, IChannelService c
         {
             var response = await client.InvokeFunctionAsync<StoryRequest, StoryResponse>(
                 "feed-proxy",
-                new StoryRequest("story", episodeId, GetCachedLink(episodeId)));
+                new StoryRequest("story", episodeId, link));
 
             var dto = response.Episode ?? throw new FeedException("This story could not be found.");
             var ep = new Episode
             {
                 Id = dto.Id,
-                ChannelId = dto.ChannelId,
+                ChannelId = !string.IsNullOrWhiteSpace(channelId) ? channelId : dto.ChannelId,
                 Title = dto.Title,
                 Author = dto.Author,
                 Published = dto.Published,
                 Minutes = dto.Minutes,
+                IsSaved = isSaved,
+                IsListened = isListened,
                 Link = dto.Link,
                 Paragraphs = dto.Paragraphs
             };
             _episodeCache[ep.Id] = ep;
+            if (!string.IsNullOrWhiteSpace(ep.Link)) _linkCache[ep.Id] = ep.Link;
             return ep;
         }
         catch (FeedException)

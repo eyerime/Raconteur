@@ -14,11 +14,14 @@ public partial class Home : IDisposable
 
     private List<Channel> _channels = new();
     private IReadOnlyList<Episode> _episodes = Array.Empty<Episode>();
+    private List<Episode> _savedEpisodes = new();
     private Episode? _selected;
     private string _channelId = DefaultChannelId;
     private string? _loadedChannelId;
     private bool _channelsLoaded;
+    private EpisodeFilter _filter = EpisodeFilter.All;
     private LoadStatus _feedStatus = LoadStatus.Loading;
+    private LoadStatus _savedStatus = LoadStatus.Ready;
     private bool _storyLoading;
     private bool _showReader; // mobile only: list vs reader
     private string? _importUrl;
@@ -51,11 +54,22 @@ public partial class Home : IDisposable
             ? Player.ActiveRange
             : null;
 
-    private string NameOf(string? channelId) => _channels.FirstOrDefault(c => c.Id == channelId)?.Name ?? "";
+    private string NameOf(string? channelId) =>
+        _channels.FirstOrDefault(c => c.Id == channelId)?.Name
+        ?? (string.IsNullOrWhiteSpace(channelId) || channelId.StartsWith("custom-", StringComparison.Ordinal) ? "Saved" : channelId);
 
     protected override void OnInitialized() => Player.Changed += OnPlayerChanged;
 
-    private void OnPlayerChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnPlayerChanged()
+    {
+        if (Player.Episode is { IsListened: true } played)
+        {
+            foreach (var e in _episodes.Where(e => e.Id == played.Id)) e.IsListened = true;
+            foreach (var e in _savedEpisodes.Where(e => e.Id == played.Id)) e.IsListened = true;
+            if (_selected?.Id == played.Id) _selected.IsListened = true;
+        }
+        _ = InvokeAsync(StateHasChanged);
+    }
 
     public void Dispose() => Player.Changed -= OnPlayerChanged;
 
@@ -111,7 +125,7 @@ public partial class Home : IDisposable
             _episodes = episodes;
             _feedStatus = LoadStatus.Ready;
 
-            var changed = _selected is null || episodes.All(e => e.Id != _selected.Id);
+            var changed = _selected is null || (_filter != EpisodeFilter.Saved && episodes.All(e => e.Id != _selected.Id));
             if (changed) _selected = episodes.FirstOrDefault();
             if (Player.Episode is null && _selected is not null) await Player.LoadAsync(_selected);
             if (changed) await LoadStoryAsync();
@@ -127,6 +141,34 @@ public partial class Home : IDisposable
         }
     }
 
+    private async Task LoadSavedAsync()
+    {
+        _savedStatus = LoadStatus.Loading;
+        StateHasChanged();
+        try
+        {
+            var saved = await EpisodeStates.GetSavedAsync();
+            _savedEpisodes = saved.ToList();
+            _savedStatus = LoadStatus.Ready;
+        }
+        catch (Exception)
+        {
+            _savedStatus = LoadStatus.Error;
+        }
+    }
+
+    private Task RetryCurrentListAsync() =>
+        _filter == EpisodeFilter.Saved ? LoadSavedAsync() : LoadChannelAsync();
+
+    private async Task OnFilterChanged(EpisodeFilter filter)
+    {
+        _filter = filter;
+        if (filter == EpisodeFilter.Saved)
+        {
+            await LoadSavedAsync();
+        }
+    }
+
     private async Task LoadStoryAsync()
     {
         var episode = _selected;
@@ -134,14 +176,36 @@ public partial class Home : IDisposable
 
         _storyLoading = true;
         StateHasChanged();
-        try { await Feeds.GetStoryAsync(episode.Id); }
+        try
+        {
+            var loaded = await Feeds.GetStoryAsync(episode);
+            if (_selected?.Id == episode.Id)
+            {
+                _selected = loaded;
+                ReplaceInLists(loaded);
+                if (Player.Episode?.Id == loaded.Id && Player.Episode.Paragraphs.Count == 0)
+                {
+                    await Player.LoadAsync(loaded);
+                }
+            }
+        }
         catch (Exception) { Toasts.Show("Couldn't load this story. Try again."); }
         if (_selected?.Id == episode.Id) _storyLoading = false;
     }
 
+    private void ReplaceInLists(Episode loaded)
+    {
+        var savedIdx = _savedEpisodes.FindIndex(e => e.Id == loaded.Id);
+        if (savedIdx >= 0) _savedEpisodes[savedIdx] = loaded;
+    }
+
     // ---- navigation handlers ----
 
-    private void SelectChannel(string id) => Nav.NavigateTo($"/c/{Uri.EscapeDataString(id)}");
+    private void SelectChannel(string id)
+    {
+        _filter = EpisodeFilter.All;
+        Nav.NavigateTo($"/c/{Uri.EscapeDataString(id)}");
+    }
 
     private async Task SelectEpisode(Episode episode)
     {
@@ -168,9 +232,17 @@ public partial class Home : IDisposable
         var saved = !episode.IsSaved;
         try
         {
-            await EpisodeStates.SetSavedAsync(episode.Id, saved);
+            await EpisodeStates.SetSavedAsync(episode, saved);
             episode.IsSaved = saved;
             foreach (var e in _episodes.Where(e => e.Id == episode.Id)) e.IsSaved = saved;
+            if (saved)
+            {
+                if (_savedEpisodes.All(e => e.Id != episode.Id)) _savedEpisodes.Insert(0, episode);
+            }
+            else
+            {
+                _savedEpisodes.RemoveAll(e => e.Id == episode.Id);
+            }
         }
         catch (Exception)
         {
@@ -182,8 +254,29 @@ public partial class Home : IDisposable
 
     private async Task PlayEpisode(Episode episode)
     {
-        if (Player.Episode?.Id == episode.Id) Player.Toggle();
-        else await Player.PlayEpisodeAsync(episode);
+        if (Player.Episode?.Id == episode.Id)
+        {
+            Player.Toggle();
+            return;
+        }
+
+        var target = episode;
+        if (target.Paragraphs.Count == 0)
+        {
+            try
+            {
+                target = await Feeds.GetStoryAsync(episode);
+                if (_selected?.Id == target.Id) _selected = target;
+                ReplaceInLists(target);
+            }
+            catch (Exception)
+            {
+                Toasts.Show("Couldn't load this story. Try again.");
+                return;
+            }
+        }
+
+        await Player.PlayEpisodeAsync(target);
     }
 
     private async Task PlayFromComment(string commentId)
