@@ -8,14 +8,16 @@ Blazor WebAssembly RSS reader and narrated story player with a dark, Spotify-ins
 - **Two-Panel Responsive Reader**: Filterable (`All`, `Unplayed`, `Saved`) and searchable episode list paired with a customizable story reader (`14px–28px` font size, cross-channel bookmarking via episode snapshots, and truncated external source link). Fits `360px` mobile and `768px+` two-panel layouts without horizontal overflow.
 - **Threaded Comments**: Sortable (`Top`, `New`, `OP only`), collapsible replies, OP/Update badges, "OP update" jump button, and click-to-narrate from any top-level comment.
 - **Narrated Playback & Speech Highlighting**: Browser `speechSynthesis` narration with sentence chunking, live synchronized sentence highlighting (`HighlightedText`), play/pause, `±15s` seek, previous/next segment, queue reordering/removal, playback speed (`0.75x–2x`), curated voice picker, and Spotify-style volume/mute slider.
+- **Optional Smart Mode & Host Recap/Digest (BYOK)**: Bring your own Google AI Studio (Gemini) API key (default `gemini-4-hydrogen`, stored strictly in browser `localStorage` and sent directly via `x-goog-api-key`). While the story plays, Raconteur prefetches in the background to queue and display a spoken **Story recap** (`Recap`), **Comments digest** (`CommentsDigest`: OP updates, theories, corrections, reactions), and AI-curated comment picks with reasons, caching results per episode in the browser and falling back silently to deterministic non-AI host narration on any API/quota/safety error. Without a key, behavior is unchanged.
 - **Hardened Supabase Backend**: Anonymous Auth (`auth.uid()` with RLS), persisted custom channels (`channels`), saved snapshots & listened flags (`episode_states` via atomic `security invoker` RPCs), user preferences (`user_settings`), and a hardened Deno Edge Function (`feed-proxy`).
 
 ## Architecture
 
-- `Pages/Home.razor(.cs)`: Main two-panel workspace, `/c/{ChannelId}` routing, and cross-channel `Saved` episode playback/reading.
-- `Components/`: UI components (`TopBar`, `EpisodeList`, `EpisodeRow`, `StoryReader`, `CommentList`, `HighlightedText`, `AudioPlayer`, `VolumeControl`, `QueuePanel`, `ImportDialog`, `Modal`, `Toast`, etc.).
+- `Pages/Home.razor(.cs)`: Main two-panel workspace, `/c/{ChannelId}` routing, Smart mode settings modal, and cross-channel `Saved` episode playback/reading.
+- `Components/`: UI components (`TopBar`, `EpisodeList`, `EpisodeRow`, `StoryReader`, `CommentList`, `HighlightedText`, `AudioPlayer`, `VolumeControl`, `QueuePanel`, `ImportDialog`, `SmartSettingsDialog`, `Modal`, `Toast`, etc.).
 - `Services/`:
-  - `PlayerQueueService` + `NarratorService` (`wwwroot/js/narrator.js`): speech queue, sentence range highlighting, and Web Speech API interop.
+  - `PlayerQueueService` + `NarratorService` (`wwwroot/js/narrator.js`): speech queue (`Story`, `Recap`, `CommentsDigest`, `Comment`), sentence range highlighting, and Web Speech API interop.
+  - `SmartSettingsService`, `GeminiClient`, `HostDigestService`: browser-only Gemini key/model storage, structured JSON digest generation with `responseJsonSchema`, per-episode `localStorage` cache, and deterministic non-AI host fallback.
   - `Services/Supabase/*`: REST/Auth/RPC/Edge Function client (`SupabaseClient`) and domain services (`SupabaseChannelService`, `SupabaseFeedService`, `SupabaseCommentService`, `SupabaseEpisodeStateService`, `SupabaseSettingsService`).
   - `Services/Mock/*`: In-memory fallback used automatically in local dev when `Supabase` config is omitted.
 - `supabase/`:
@@ -70,10 +72,11 @@ erDiagram
 | --- | --- | --- |
 | **Responsive Two-Panel UI** | Channel switcher, searchable/filterable list, story reader (`14px–28px`), collapsible threads, `360px` single-panel & `768px+` split view | [Home.razor](Pages/Home.razor), [EpisodeList.razor](Components/EpisodeList.razor), [StoryReader.razor](Components/StoryReader.razor), [AudioPlayer.razor](Components/AudioPlayer.razor) |
 | **Web Speech Narration & UX** | Sentence-chunked `speechSynthesis`, live sentence highlighting, `±15s` seek, queue reorder/remove, speed, curated voices, volume/mute | [PlayerQueueService.cs](Services/PlayerQueueService.cs), [HighlightedText.razor](Components/HighlightedText.razor), [VolumeControl.razor](Components/VolumeControl.razor), [narrator.js](wwwroot/js/narrator.js) |
+| **Smart Mode & Host Digest** | BYOK Gemini `localStorage` key + `x-goog-api-key` direct calls, structured JSON schema, episode cache, background prefetch, `Recap`/`CommentsDigest` segments, deterministic host fallback | [SmartSettingsDialog.razor](Components/SmartSettingsDialog.razor), [SmartSettingsService.cs](Services/SmartSettingsService.cs), [GeminiClient.cs](Services/GeminiClient.cs), [HostDigestService.cs](Services/HostDigestService.cs) |
 | **Relational Schema & RLS** | Per-user `channels`, `episode_states` (with cross-channel snapshot columns), `user_settings`, RLS policies, atomic `security invoker` RPCs | [20261207000001_init_raconteur.sql](supabase/migrations/20261207000001_init_raconteur.sql), [20261208000001_add_volume_to_settings.sql](supabase/migrations/20261208000001_add_volume_to_settings.sql), [20261208000002_episode_states_snapshot.sql](supabase/migrations/20261208000002_episode_states_snapshot.sql) |
 | **Auth & Edge Function Security** | Anonymous Auth JWTs, `verify_jwt = true`, bare `anon` key rejection, Vercel + localhost CORS allowlist, DNS + IPv4/IPv6/CGNAT SSRF checks, manual redirects, 2 MB cap | [config.toml](supabase/config.toml), [index.ts](supabase/functions/feed-proxy/index.ts), [SupabaseClient.cs](Services/Supabase/SupabaseClient.cs) |
 | **Feed Reliability & Fallbacks** | 5–10 min TTL cache, `429`/`5xx` exponential backoff retries, Arctic Shift + Reddit JSON/RSS fallbacks, friendly `ProxyError` messages | [index.ts](supabase/functions/feed-proxy/index.ts), [SupabaseFeedService.cs](Services/Supabase/SupabaseFeedService.cs), [SupabaseCommentService.cs](Services/Supabase/SupabaseCommentService.cs) |
-| **Static Hosting & Build Hygiene** | Pinned Tailwind `v4.3.5`, fail-fast Vercel env check, SPA rewrites, `no-cache` `index.html`, immutable `_framework/**`, security headers, zero committed secrets | [vercel-build.sh](vercel-build.sh), [vercel.json](vercel.json), [.gitignore](.gitignore) |
+| **Static Hosting & Build Hygiene** | Pinned Tailwind `v4.3.5`, fail-fast Vercel env check, SPA rewrites, `no-cache` `index.html`, immutable `_framework/**`, CSP `connect-src` & security headers, zero committed secrets | [vercel-build.sh](vercel-build.sh), [vercel.json](vercel.json), [.gitignore](.gitignore) |
 
 ## Local Development
 
@@ -110,7 +113,7 @@ erDiagram
 
 ## Production Build & Vercel Deployment
 
-Raconteur publishes as a static Blazor WebAssembly bundle (`publish/wwwroot`) and includes [vercel.json](vercel.json) with SPA fallback rewrites, `no-cache` on `/index.html`, long-term `immutable` caching on `/_framework/*`, and security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
+Raconteur publishes as a static Blazor WebAssembly bundle (`publish/wwwroot`) and includes [vercel.json](vercel.json) with SPA fallback rewrites, `no-cache` on `/index.html`, long-term `immutable` caching on `/_framework/*`, Content-Security-Policy (`connect-src` restricted to `'self'`, Supabase, and `https://generativelanguage.googleapis.com`), and security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
 
 1. Import the GitHub repository into **Vercel**.
 2. Set these **Environment Variables** in Vercel Project Settings:
@@ -121,3 +124,9 @@ Raconteur publishes as a static Blazor WebAssembly bundle (`publish/wwwroot`) an
    dotnet publish Raconteur.csproj -c Release -o publish
    ```
    and serves `publish/wwwroot`.
+
+## Privacy
+
+- **Without Smart mode**: No story or comment text is sent to any AI provider.
+- **With Smart mode (BYOK)**: Your Google AI Studio API key is stored only in your browser's `localStorage`, never synced to Supabase, never sent to the `feed-proxy` Edge Function, and never placed in URLs. Requests go directly from your browser to Google's Generative Language API via the `x-goog-api-key` header.
+- **Google data handling**: Story and comment text for the episodes you play is sent to Google using your own key; requests made on Google's free tier may be used by Google to improve its products.
