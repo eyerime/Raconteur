@@ -82,7 +82,16 @@ public partial class Home : IDisposable
     }
 
     private void OnHostChanged() => _ = InvokeAsync(StateHasChanged);
-    private void OnSmartChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnSmartChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await HostDigest.EnsureCacheLoadedAsync();
+            await Player.RebuildQueueAsync();
+            StateHasChanged();
+        });
+    }
 
     private void OnPlayerChanged()
     {
@@ -114,6 +123,7 @@ public partial class Home : IDisposable
                 var settingsTask = Settings.LoadAsync();
                 var smartTask = SmartSettings.LoadAsync();
                 await Task.WhenAll(channelsTask, settingsTask, smartTask);
+                await HostDigest.EnsureCacheLoadedAsync();
                 _channels = channelsTask.Result.ToList();
             }
             catch (Exception)

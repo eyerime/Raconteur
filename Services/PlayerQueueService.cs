@@ -142,6 +142,8 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
             ActiveRange = null;
             ApplyPosition();
         }
+        if (IsPlaying && CurrentSegment?.Kind == SegmentKind.Story && Episode is not null)
+            TriggerHostPrefetch(Episode);
     }
 
     private async Task<List<Segment>> BuildQueueAsync(Episode ep, NarrateMode mode)
@@ -233,7 +235,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
 
     private void TriggerHostPrefetch(Episode ep)
     {
-        if (!_host.IsHostActive) return;
+        if (!_host.IsHostActive || ep.Paragraphs.Count == 0) return;
         _ = PrefetchAsync(ep);
 
         async Task PrefetchAsync(Episode target)
@@ -387,6 +389,9 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
     {
         var seg = CurrentSegment;
         if (seg is null) { Finish(); return; }
+
+        if (seg.Kind == SegmentKind.Story && Episode is not null)
+            TriggerHostPrefetch(Episode);
 
         var gen = ++_gen;
         _progress = Math.Clamp(fraction, 0, 0.99);

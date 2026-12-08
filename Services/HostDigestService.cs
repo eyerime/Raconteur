@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Raconteur.Helpers;
 using Raconteur.Models;
@@ -7,57 +8,229 @@ using Raconteur.Models;
 namespace Raconteur.Services;
 
 /// <summary>
-/// Deterministic non-AI host digest builder and cache.
-/// Serves as the zero-dependency fallback when Smart mode is unavailable or blocked.
+/// Orchestrates Smart mode (Gemini BYOK) with browser localStorage caching and
+/// silent fallback to deterministic non-AI host recap/digest generation.
 /// </summary>
-public sealed partial class HostDigestService : IHostDigestService
+public sealed partial class HostDigestService(
+    ISmartSettingsService smart,
+    IGeminiClient gemini,
+    IDomInterop dom,
+    IToastService toasts) : IHostDigestService
 {
+    private const string CacheStorageKey = "raconteur.smart.cache.v1";
+    private const int MaxStoredEntries = 20;
+
     private static readonly string[] TheoryWords = ["theory", "think", "maybe", "probably", "sounds like", "guess", "bet", "wonder"];
     private static readonly string[] CorrectionWords = ["actually", "correction", "fyi", "clarify", "note that", "careful", "fake", "misleading"];
 
-    private readonly ConcurrentDictionary<string, HostDigest> _cache = new();
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly ConcurrentDictionary<string, HostDigest> _memory = new();
+    private readonly ConcurrentDictionary<string, byte> _inFlight = new();
+    private readonly ConcurrentDictionary<string, byte> _attempted = new();
+    private readonly HashSet<string> _toastedFailures = new();
+    private List<CachedDigestEntry> _stored = new();
+    private bool _cacheLoaded;
 
     public event Action? Changed;
 
-    public bool IsHostActive => false;
+    public bool IsHostActive => smart.HasKey;
 
-    public HostDigest? GetDigest(string episodeId) =>
-        _cache.TryGetValue(episodeId, out var digest) ? digest : null;
+    public async Task EnsureCacheLoadedAsync()
+    {
+        if (_cacheLoaded) return;
+        var raw = await dom.GetStorageAsync(CacheStorageKey);
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<List<CachedDigestEntry>>(raw, JsonOpts);
+                if (parsed is not null)
+                {
+                    _stored = parsed
+                        .Where(e => !string.IsNullOrWhiteSpace(e.EpisodeId)
+                            && !string.IsNullOrWhiteSpace(e.Recap)
+                            && !string.IsNullOrWhiteSpace(e.Digest))
+                        .Take(MaxStoredEntries)
+                        .ToList();
+                }
+            }
+            catch
+            {
+                _stored = new();
+            }
+        }
+        _cacheLoaded = true;
+        HydrateForCurrentModel();
+    }
+
+    public HostDigest? GetDigest(string episodeId)
+    {
+        if (!smart.HasKey) return null;
+        if (_memory.TryGetValue(episodeId, out var digest))
+        {
+            if (!digest.IsAiGenerated || string.Equals(digest.Model, smart.Model, StringComparison.Ordinal))
+                return digest;
+        }
+        return FindStoredDigest(episodeId, smart.Model);
+    }
 
     public void PrepareInBackground(Episode episode, IReadOnlyList<Comment> comments)
     {
-        // Deterministic mode needs no background network request; overridden/composed in Smart mode.
+        if (!smart.HasKey) return;
+        var apiKey = smart.ApiKey;
+        var model = smart.Model;
+        if (string.IsNullOrWhiteSpace(apiKey)) return;
+
+        var cacheKey = $"{episode.Id}|{model}";
+        if (_attempted.ContainsKey(cacheKey)) return;
+        if (_memory.TryGetValue(episode.Id, out var existing) && existing.IsAiGenerated &&
+            string.Equals(existing.Model, model, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!_inFlight.TryAdd(cacheKey, 0)) return;
+
+        _ = RunAsync();
+
+        async Task RunAsync()
+        {
+            try
+            {
+                await EnsureCacheLoadedAsync();
+
+                var persisted = FindStoredDigest(episode.Id, model);
+                if (persisted is not null)
+                {
+                    _memory[episode.Id] = persisted;
+                    _attempted.TryAdd(cacheKey, 0);
+                    Changed?.Invoke();
+                    return;
+                }
+
+                var outcome = await gemini.GenerateDigestAsync(apiKey, model, episode, comments);
+                _attempted.TryAdd(cacheKey, 0);
+
+                if (outcome.Ok && outcome.Digest is not null)
+                {
+                    _memory[episode.Id] = outcome.Digest;
+                    await PersistAiDigestAsync(outcome.Digest);
+                    Changed?.Invoke();
+                    return;
+                }
+
+                // Silent fallback to deterministic non-AI host mode + one small friendly toast.
+                _memory[episode.Id] = CreateFallbackModel(episode, comments);
+                Changed?.Invoke();
+
+                if (_toastedFailures.Add(cacheKey))
+                {
+                    var msg = outcome.Failure switch
+                    {
+                        GeminiFailureKind.InvalidKey => "Smart mode key rejected — using standard host.",
+                        GeminiFailureKind.QuotaExceeded => "Smart mode quota reached — using standard host.",
+                        GeminiFailureKind.SafetyBlocked => "Smart mode skipped for this story — using standard host.",
+                        _ => "Smart mode unavailable — using standard host."
+                    };
+                    toasts.Show(msg);
+                }
+            }
+            catch
+            {
+                _attempted.TryAdd(cacheKey, 0);
+                _memory[episode.Id] = CreateFallbackModel(episode, comments);
+                Changed?.Invoke();
+                if (_toastedFailures.Add(cacheKey))
+                    toasts.Show("Smart mode unavailable — using standard host.");
+            }
+            finally
+            {
+                _inFlight.TryRemove(cacheKey, out _);
+            }
+        }
     }
 
     public void ClearCache(string? episodeId = null)
     {
-        if (episodeId is null) _cache.Clear();
-        else _cache.TryRemove(episodeId, out _);
+        if (episodeId is null)
+        {
+            _memory.Clear();
+            _inFlight.Clear();
+            _attempted.Clear();
+            _toastedFailures.Clear();
+            _stored.Clear();
+            _ = dom.RemoveStorageAsync(CacheStorageKey);
+        }
+        else
+        {
+            _memory.TryRemove(episodeId, out _);
+            foreach (var k in _attempted.Keys.Where(k => k.StartsWith(episodeId + "|", StringComparison.Ordinal)).ToList())
+                _attempted.TryRemove(k, out _);
+            _stored.RemoveAll(e => e.EpisodeId == episodeId);
+            _ = SaveStoredAsync();
+        }
         Changed?.Invoke();
     }
 
     public HostDigest BuildFallback(Episode episode, IReadOnlyList<Comment> comments)
     {
-        if (_cache.TryGetValue(episode.Id, out var existing) && !existing.IsAiGenerated)
+        if (_memory.TryGetValue(episode.Id, out var existing) && !existing.IsAiGenerated)
             return existing;
 
-        var recap = BuildRecapText(episode);
-        var digest = BuildDigestText(comments);
-        var picks = BuildHeuristicPicks(comments);
-
-        var result = new HostDigest
-        {
-            EpisodeId = episode.Id,
-            Recap = recap,
-            Digest = digest,
-            Picks = picks,
-            IsAiGenerated = false,
-            Model = null,
-            GeneratedAt = DateTimeOffset.UtcNow
-        };
-        _cache[episode.Id] = result;
+        var result = CreateFallbackModel(episode, comments);
+        if (smart.HasKey)
+            _memory.TryAdd(episode.Id, result);
         return result;
     }
+
+    private static HostDigest CreateFallbackModel(Episode episode, IReadOnlyList<Comment> comments) => new()
+    {
+        EpisodeId = episode.Id,
+        Recap = BuildRecapText(episode),
+        Digest = BuildDigestText(comments),
+        Picks = BuildHeuristicPicks(comments),
+        IsAiGenerated = false,
+        Model = null,
+        GeneratedAt = DateTimeOffset.UtcNow
+    };
+
+    private void HydrateForCurrentModel()
+    {
+        if (!smart.HasKey) return;
+        foreach (var entry in _stored.Where(e => string.Equals(e.Model, smart.Model, StringComparison.Ordinal)))
+        {
+            _memory.TryAdd(entry.EpisodeId, entry.ToModel());
+        }
+    }
+
+    private HostDigest? FindStoredDigest(string episodeId, string model)
+    {
+        var match = _stored.FirstOrDefault(e =>
+            e.EpisodeId == episodeId && string.Equals(e.Model, model, StringComparison.Ordinal));
+        if (match is null) return null;
+        var modelObj = match.ToModel();
+        _memory[episodeId] = modelObj;
+        return modelObj;
+    }
+
+    private async Task PersistAiDigestAsync(HostDigest digest)
+    {
+        if (!digest.IsAiGenerated || string.IsNullOrWhiteSpace(digest.Model)) return;
+        _stored.RemoveAll(e =>
+            e.EpisodeId == digest.EpisodeId && string.Equals(e.Model, digest.Model, StringComparison.Ordinal));
+        _stored.Insert(0, CachedDigestEntry.FromModel(digest));
+        if (_stored.Count > MaxStoredEntries)
+            _stored.RemoveRange(MaxStoredEntries, _stored.Count - MaxStoredEntries);
+        await SaveStoredAsync();
+    }
+
+    private Task SaveStoredAsync() =>
+        dom.SetStorageAsync(CacheStorageKey, JsonSerializer.Serialize(_stored, JsonOpts));
 
     internal static string BuildRecapText(Episode ep)
     {
@@ -211,4 +384,41 @@ public sealed partial class HostDigestService : IHostDigestService
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
+
+    private sealed class CachedDigestEntry
+    {
+        public string EpisodeId { get; set; } = string.Empty;
+        public string Model { get; set; } = string.Empty;
+        public string Recap { get; set; } = string.Empty;
+        public string Digest { get; set; } = string.Empty;
+        public List<CachedPick> Picks { get; set; } = new();
+        public DateTimeOffset GeneratedAt { get; set; }
+
+        public HostDigest ToModel() => new()
+        {
+            EpisodeId = EpisodeId,
+            Model = Model,
+            Recap = Recap,
+            Digest = Digest,
+            Picks = Picks.Select(p => new CommentPick(p.CommentId, p.Reason)).ToList(),
+            IsAiGenerated = true,
+            GeneratedAt = GeneratedAt
+        };
+
+        public static CachedDigestEntry FromModel(HostDigest d) => new()
+        {
+            EpisodeId = d.EpisodeId,
+            Model = d.Model ?? SmartSettingsService.DefaultModel,
+            Recap = d.Recap,
+            Digest = d.Digest,
+            Picks = d.Picks.Select(p => new CachedPick { CommentId = p.CommentId, Reason = p.Reason }).ToList(),
+            GeneratedAt = d.GeneratedAt
+        };
+    }
+
+    private sealed class CachedPick
+    {
+        public string CommentId { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+    }
 }

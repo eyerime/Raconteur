@@ -1,15 +1,35 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Raconteur.Models;
 
 namespace Raconteur.Services;
 
 public sealed record SmartKeyTestResult(bool Ok, string Message);
 
+public enum GeminiFailureKind
+{
+    None,
+    InvalidKey,
+    QuotaExceeded,
+    SafetyBlocked,
+    InvalidResponse,
+    NetworkOrTimeout
+}
+
+public sealed record GeminiDigestOutcome(bool Ok, HostDigest? Digest, GeminiFailureKind Failure);
+
 public interface IGeminiClient
 {
     Task<SmartKeyTestResult> TestKeyAsync(string apiKey, string model, CancellationToken ct = default);
+    Task<GeminiDigestOutcome> GenerateDigestAsync(
+        string apiKey,
+        string model,
+        Episode episode,
+        IReadOnlyList<Comment> comments,
+        CancellationToken ct = default);
 }
 
 /// <summary>
@@ -19,12 +39,49 @@ public interface IGeminiClient
 public sealed class GeminiClient(HttpClient http) : IGeminiClient
 {
     private const string EndpointPrefix = "https://generativelanguage.googleapis.com/v1beta/models/";
+    private const int MaxStoryChars = 10000;
+    private const int MaxCommentsSent = 40;
+    private const int MaxCommentChars = 420;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private static readonly object DigestSchema = new
+    {
+        type = "object",
+        properties = new
+        {
+            recap = new
+            {
+                type = "string",
+                description = "A clear 2-4 sentence spoken recap of what happened in the story. Plain text only, no markdown."
+            },
+            digest = new
+            {
+                type = "string",
+                description = "A 2-4 sentence spoken digest of what the comments add: OP updates, theories, corrections, and notable reactions. Plain text only, no markdown."
+            },
+            commentPicks = new
+            {
+                type = "array",
+                description = "Up to 10 top-level comment IDs ordered from most insightful/relevant to least, each with a short reason.",
+                items = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        commentId = new { type = "string" },
+                        reason = new { type = "string" }
+                    },
+                    required = new[] { "commentId", "reason" }
+                }
+            }
+        },
+        required = new[] { "recap", "digest", "commentPicks" }
     };
 
     public async Task<SmartKeyTestResult> TestKeyAsync(string apiKey, string model, CancellationToken ct = default)
@@ -89,13 +146,270 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         }
     }
 
+    public async Task<GeminiDigestOutcome> GenerateDigestAsync(
+        string apiKey,
+        string model,
+        Episode episode,
+        IReadOnlyList<Comment> comments,
+        CancellationToken ct = default)
+    {
+        var cleanKey = apiKey?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(cleanKey))
+            return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidKey);
+
+        var cleanModel = SmartSettingsService.NormalizeModel(model);
+        var url = $"{EndpointPrefix}{Uri.EscapeDataString(cleanModel)}:generateContent";
+
+        var cappedComments = CapComments(comments);
+        var topLevelIds = comments
+            .Where(c => c.Depth == 0)
+            .Select(c => c.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var prompt = BuildPrompt(episode, cappedComments);
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, url);
+            req.Headers.TryAddWithoutValidation("x-goog-api-key", cleanKey);
+            req.Content = JsonContent.Create(new
+            {
+                systemInstruction = new
+                {
+                    parts = new[]
+                    {
+                        new
+                        {
+                            text = "You are a concise, natural audio podcast host summarizing a Reddit story and its discussion. Write plain spoken English with no markdown formatting, bullet characters, or asterisks. Return valid JSON matching the schema."
+                        }
+                    }
+                },
+                contents = new[]
+                {
+                    new { role = "user", parts = new[] { new { text = prompt } } }
+                },
+                generationConfig = new
+                {
+                    responseMimeType = "application/json",
+                    responseJsonSchema = DigestSchema,
+                    maxOutputTokens = 2048
+                }
+            }, options: JsonOpts);
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            using var res = await http.SendAsync(req, timeout.Token);
+
+            if (!res.IsSuccessStatusCode)
+            {
+                var failure = res.StatusCode switch
+                {
+                    HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound =>
+                        GeminiFailureKind.InvalidKey,
+                    (HttpStatusCode)429 => GeminiFailureKind.QuotaExceeded,
+                    _ => GeminiFailureKind.NetworkOrTimeout
+                };
+                return new GeminiDigestOutcome(false, null, failure);
+            }
+
+            var body = await res.Content.ReadFromJsonAsync<GenerateResponse>(JsonOpts, timeout.Token);
+            if (body is null)
+                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+
+            if (!string.IsNullOrWhiteSpace(body.PromptFeedback?.BlockReason))
+                return new GeminiDigestOutcome(false, null, GeminiFailureKind.SafetyBlocked);
+
+            var candidate = body.Candidates?.FirstOrDefault();
+            if (candidate is null)
+                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+
+            if (IsSafetyFinishReason(candidate.FinishReason))
+                return new GeminiDigestOutcome(false, null, GeminiFailureKind.SafetyBlocked);
+
+            var rawJson = ExtractJsonText(candidate);
+            if (string.IsNullOrWhiteSpace(rawJson))
+                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+
+            var parsed = JsonSerializer.Deserialize<DigestPayloadDto>(rawJson, JsonOpts);
+            if (parsed is null || string.IsNullOrWhiteSpace(parsed.Recap) || string.IsNullOrWhiteSpace(parsed.Digest))
+                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+
+            var picks = ValidatePicks(parsed.CommentPicks, topLevelIds);
+            var digest = new HostDigest
+            {
+                EpisodeId = episode.Id,
+                Recap = ClampText(parsed.Recap, 1400),
+                Digest = ClampText(parsed.Digest, 1400),
+                Picks = picks,
+                IsAiGenerated = true,
+                Model = cleanModel,
+                GeneratedAt = DateTimeOffset.UtcNow
+            };
+
+            return new GeminiDigestOutcome(true, digest, GeminiFailureKind.None);
+        }
+        catch (JsonException)
+        {
+            return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+        }
+        catch (Exception)
+        {
+            return new GeminiDigestOutcome(false, null, GeminiFailureKind.NetworkOrTimeout);
+        }
+    }
+
+    internal static string BuildPrompt(Episode episode, IReadOnlyList<Comment> comments)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Title: {episode.Title}");
+        sb.AppendLine($"Author: {episode.Author}");
+        sb.AppendLine();
+        sb.AppendLine("Story:");
+        sb.AppendLine(TruncateStory(episode.Paragraphs));
+        sb.AppendLine();
+        sb.AppendLine($"Comments ({comments.Count} shown):");
+
+        if (comments.Count == 0)
+        {
+            sb.AppendLine("(No comments available yet. State briefly in the digest that there are no comments yet and return an empty commentPicks array.)");
+        }
+        else
+        {
+            foreach (var c in comments)
+            {
+                var flags = new List<string>();
+                if (c.IsOP) flags.Add("OP");
+                if (c.IsUpdate) flags.Add("UPDATE");
+                if (c.Depth > 0) flags.Add("REPLY");
+                var flagLabel = flags.Count > 0 ? $" [{string.Join(",", flags)}]" : "";
+                var snippet = ClampText(c.Text.Replace('\n', ' ').Trim(), MaxCommentChars);
+                sb.AppendLine($"- id={c.Id} author={c.Author} score={c.Score}{flagLabel}: {snippet}");
+            }
+            sb.AppendLine();
+            sb.AppendLine("Only choose commentId values from top-level comments (entries without [REPLY]) for commentPicks.");
+        }
+
+        return sb.ToString();
+    }
+
+    private static string TruncateStory(IReadOnlyList<string> paragraphs)
+    {
+        if (paragraphs.Count == 0) return "(Story body unavailable.)";
+        var full = string.Join("\n\n", paragraphs);
+        if (full.Length <= MaxStoryChars) return full;
+
+        var headLen = (int)(MaxStoryChars * 0.65);
+        var tailLen = MaxStoryChars - headLen - 40;
+        var head = full[..headLen].TrimEnd();
+        var tail = full[^tailLen..].TrimStart();
+        return $"{head}\n\n[...middle section truncated for length...]\n\n{tail}";
+    }
+
+    private static List<Comment> CapComments(IReadOnlyList<Comment> comments)
+    {
+        if (comments.Count <= MaxCommentsSent) return comments.ToList();
+
+        var result = new List<Comment>(MaxCommentsSent);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        // Prioritize OP updates and OP replies, then highest-scored top-level comments, then remaining comments.
+        foreach (var c in comments
+            .OrderByDescending(c => c.IsUpdate ? 2 : c.IsOP ? 1 : 0)
+            .ThenBy(c => c.Depth)
+            .ThenByDescending(c => c.Score))
+        {
+            if (seen.Add(c.Id))
+            {
+                result.Add(c);
+                if (result.Count >= MaxCommentsSent) break;
+            }
+        }
+        return result;
+    }
+
+    private static List<CommentPick> ValidatePicks(List<CommentPickDto>? rawPicks, HashSet<string> topLevelIds)
+    {
+        var list = new List<CommentPick>();
+        if (rawPicks is null || rawPicks.Count == 0 || topLevelIds.Count == 0) return list;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in rawPicks)
+        {
+            var id = item?.CommentId?.Trim();
+            if (string.IsNullOrEmpty(id) || !topLevelIds.Contains(id) || !seen.Add(id))
+                continue;
+
+            var reason = string.IsNullOrWhiteSpace(item?.Reason) ? "Relevant comment" : ClampText(item.Reason, 120);
+            list.Add(new CommentPick(id, reason));
+            if (list.Count >= 10) break;
+        }
+        return list;
+    }
+
+    private static string? ExtractJsonText(CandidateDto candidate)
+    {
+        var parts = candidate.Content?.Parts;
+        if (parts is null || parts.Count == 0) return null;
+
+        var text = string.Concat(parts.Where(p => p.Thought != true && !string.IsNullOrWhiteSpace(p.Text)).Select(p => p.Text));
+        text = text.Trim();
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstNewline = text.IndexOf('\n');
+            if (firstNewline > 0) text = text[(firstNewline + 1)..];
+            if (text.EndsWith("```", StringComparison.Ordinal)) text = text[..^3];
+            text = text.Trim();
+        }
+        return text;
+    }
+
+    private static bool IsSafetyFinishReason(string? reason) =>
+        reason is "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII";
+
+    private static string ClampText(string text, int maxLen)
+    {
+        var clean = text.Trim();
+        return clean.Length <= maxLen ? clean : clean[..(maxLen - 1)].TrimEnd() + "…";
+    }
+
     private sealed class GenerateResponse
     {
+        public List<CandidateDto>? Candidates { get; set; }
         public PromptFeedbackDto? PromptFeedback { get; set; }
+    }
+
+    private sealed class CandidateDto
+    {
+        public ContentDto? Content { get; set; }
+        public string? FinishReason { get; set; }
+    }
+
+    private sealed class ContentDto
+    {
+        public List<PartDto>? Parts { get; set; }
+    }
+
+    private sealed class PartDto
+    {
+        public string? Text { get; set; }
+        public bool? Thought { get; set; }
     }
 
     private sealed class PromptFeedbackDto
     {
         public string? BlockReason { get; set; }
+    }
+
+    private sealed class DigestPayloadDto
+    {
+        public string? Recap { get; set; }
+        public string? Digest { get; set; }
+        public List<CommentPickDto>? CommentPicks { get; set; }
+    }
+
+    private sealed class CommentPickDto
+    {
+        public string? CommentId { get; set; }
+        public string? Reason { get; set; }
     }
 }
