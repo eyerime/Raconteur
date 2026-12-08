@@ -41,7 +41,11 @@
         <div class="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
             <div class="min-w-0 flex-1">
                 <p class="text-sm font-semibold text-fg">Narrate comments</p>
-                <p class="text-xs text-muted">Continue into top-level comments after the story.</p>
+                <p class="text-xs text-muted">
+                    @(Digest is not null && Mode == NarrateMode.Off
+                        ? "Smart mode plays curated storytelling comments after the host update; pick Top 5 or Top 10 for more."
+                        : "Continue into top-level comments after the story.")
+                </p>
             </div>
             <SegmentedControl T="NarrateMode" Label="Narrate comments" Options="ModeOptions" Value="Mode" ValueChanged="ModeChanged" />
         </div>

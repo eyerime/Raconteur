@@ -15,13 +15,15 @@
     {
         var narration = ActiveRange is not null ? NarrationText.BuildStory(Ep) : null;
         var titleRange = narration is null ? null : NarrationText.Clip(ActiveRange, 0, narration.TitleLength);
-        var recapRange = Digest is not null && ActiveRecapRange is not null
-            ? NarrationText.Clip(ActiveRecapRange, NarrationText.BuildRecap(Digest.Recap).BodyStart, Digest.Recap.Length)
+        var digestNarration = Digest is not null && ActiveDigestRange is not null
+            ? NarrationText.BuildDigest(Digest.CommentsSummary, Digest.OpStatus)
             : null;
-        var digestRange = Digest is not null && ActiveDigestRange is not null
-            ? NarrationText.Clip(ActiveDigestRange, NarrationText.BuildDigest(Digest.Digest).BodyStart, Digest.Digest.Length)
-            : null;
-        var markRange = ActiveRange ?? ActiveRecapRange ?? ActiveDigestRange;
+        var commentsRange = digestNarration is null
+            ? null
+            : NarrationText.Clip(ActiveDigestRange, digestNarration.CommentsStart, digestNarration.CommentsLength);
+        var opStatusRange = digestNarration is null
+            ? null
+            : NarrationText.Clip(ActiveDigestRange, digestNarration.OpStatusStart, digestNarration.OpStatusLength);
 
         <article class="mx-auto max-w-[640px] px-5 py-8 md:px-8 md:py-10">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -81,23 +83,23 @@
 
                 @if (Digest is not null)
                 {
-                    <section class="mt-10 space-y-4 rounded-xl border border-line bg-surface p-5" aria-label="Host digest">
+                    <section class="mt-10 space-y-4 rounded-xl border border-line bg-surface p-5" aria-label="Comments and OP update">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <h2 class="text-sm font-bold text-fg">Host recap &amp; comment digest</h2>
+                            <h2 class="text-sm font-bold text-fg">After the story</h2>
                             <span class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold @(Digest.IsAiGenerated ? "bg-accent/15 text-accent" : "bg-raised text-muted")">
                                 @(Digest.IsAiGenerated ? "Smart AI" : "Standard host")
                             </span>
                         </div>
                         <div class="space-y-1">
-                            <p class="text-xs font-semibold tracking-wide text-muted uppercase">Story recap</p>
+                            <p class="text-xs font-semibold tracking-wide text-muted uppercase">What the comments suggested</p>
                             <p class="text-sm leading-relaxed text-body">
-                                <HighlightedText Text="@Digest.Recap" Range="@recapRange" Paused="@ActivePaused" MarkId="@(recapRange is null ? null : "narrated-story-mark")" />
+                                <HighlightedText Text="@Digest.CommentsSummary" Range="@commentsRange" Paused="@ActivePaused" MarkId="@(commentsRange is null ? null : "narrated-story-mark")" />
                             </p>
                         </div>
                         <div class="space-y-1 border-t border-line pt-3">
-                            <p class="text-xs font-semibold tracking-wide text-muted uppercase">Comments digest</p>
+                            <p class="text-xs font-semibold tracking-wide text-muted uppercase">Current state of the OP</p>
                             <p class="text-sm leading-relaxed text-body">
-                                <HighlightedText Text="@Digest.Digest" Range="@digestRange" Paused="@ActivePaused" MarkId="@(digestRange is null ? null : "narrated-story-mark")" />
+                                <HighlightedText Text="@Digest.OpStatus" Range="@opStatusRange" Paused="@ActivePaused" MarkId="@(opStatusRange is null ? null : "narrated-story-mark")" />
                             </p>
                         </div>
                     </section>
@@ -120,7 +122,6 @@
     [Parameter] public int FontSize { get; set; } = 18;
     [Parameter] public HostDigest? Digest { get; set; }
     [Parameter] public (int Start, int End)? ActiveRange { get; set; }
-    [Parameter] public (int Start, int End)? ActiveRecapRange { get; set; }
     [Parameter] public (int Start, int End)? ActiveDigestRange { get; set; }
     [Parameter] public bool ActivePaused { get; set; }
     [Parameter] public EventCallback OnBack { get; set; }
@@ -132,7 +133,7 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        var markRange = ActiveRange ?? ActiveRecapRange ?? ActiveDigestRange;
+        var markRange = ActiveRange ?? ActiveDigestRange;
         if (markRange is null)
         {
             _lastScrolledRange = null;

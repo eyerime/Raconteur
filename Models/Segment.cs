@@ -1,8 +1,8 @@
 namespace Raconteur.Models;
 
-public enum SegmentKind { Story, Recap, CommentsDigest, Comment }
+public enum SegmentKind { Story, CommentsDigest, Comment }
 
-/// <summary>One narrated unit in the play queue: story, host recap/digest, or a single comment.</summary>
+/// <summary>One narrated unit in the play queue: story, host comments &amp; OP update, or a single comment.</summary>
 public class Segment
 {
     public required string Id { get; init; }

@@ -9,7 +9,7 @@ namespace Raconteur.Services;
 
 /// <summary>
 /// Orchestrates Smart mode (Gemini BYOK) with browser localStorage caching and
-/// silent fallback to deterministic non-AI host recap/digest generation.
+/// silent fallback to deterministic non-AI comment/OP host synthesis.
 /// </summary>
 public sealed partial class HostDigestService(
     ISmartSettingsService smart,
@@ -17,10 +17,11 @@ public sealed partial class HostDigestService(
     IDomInterop dom,
     IToastService toasts) : IHostDigestService
 {
-    private const string CacheStorageKey = "raconteur.smart.cache.v1";
+    private const string CacheStorageKey = "raconteur.smart.cache.v2";
     private const int MaxStoredEntries = 20;
 
     private static readonly string[] TheoryWords = ["theory", "think", "maybe", "probably", "sounds like", "guess", "bet", "wonder"];
+    private static readonly string[] SuggestionWords = ["suggest", "should", "recommend", "advice", "try", "update", "call", "check", "leave", "get out"];
     private static readonly string[] CorrectionWords = ["actually", "correction", "fyi", "clarify", "note that", "careful", "fake", "misleading"];
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -30,7 +31,7 @@ public sealed partial class HostDigestService(
     };
 
     private readonly ConcurrentDictionary<string, HostDigest> _memory = new();
-    private readonly ConcurrentDictionary<string, byte> _inFlight = new();
+    private readonly ConcurrentDictionary<string, Task> _inFlight = new();
     private readonly ConcurrentDictionary<string, byte> _attempted = new();
     private readonly HashSet<string> _toastedFailures = new();
     private List<CachedDigestEntry> _stored = new();
@@ -53,8 +54,8 @@ public sealed partial class HostDigestService(
                 {
                     _stored = parsed
                         .Where(e => !string.IsNullOrWhiteSpace(e.EpisodeId)
-                            && !string.IsNullOrWhiteSpace(e.Recap)
-                            && !string.IsNullOrWhiteSpace(e.Digest))
+                            && !string.IsNullOrWhiteSpace(e.CommentsSummary)
+                            && !string.IsNullOrWhiteSpace(e.OpStatus))
                         .Take(MaxStoredEntries)
                         .ToList();
                 }
@@ -93,10 +94,10 @@ public sealed partial class HostDigestService(
         {
             return;
         }
+        if (_inFlight.ContainsKey(cacheKey)) return;
 
-        if (!_inFlight.TryAdd(cacheKey, 0)) return;
-
-        _ = RunAsync();
+        var task = RunAsync();
+        if (!_inFlight.TryAdd(cacheKey, task)) return;
 
         async Task RunAsync()
         {
@@ -155,6 +156,22 @@ public sealed partial class HostDigestService(
         }
     }
 
+    public async Task WaitIfInFlightAsync(string episodeId, TimeSpan maxWait)
+    {
+        if (!smart.HasKey) return;
+        var cacheKey = $"{episodeId}|{smart.Model}";
+        if (!_inFlight.TryGetValue(cacheKey, out var task)) return;
+
+        try
+        {
+            await Task.WhenAny(task, Task.Delay(maxWait));
+        }
+        catch
+        {
+            // RunAsync handles its own errors and fallback.
+        }
+    }
+
     public void ClearCache(string? episodeId = null)
     {
         if (episodeId is null)
@@ -191,8 +208,8 @@ public sealed partial class HostDigestService(
     private static HostDigest CreateFallbackModel(Episode episode, IReadOnlyList<Comment> comments) => new()
     {
         EpisodeId = episode.Id,
-        Recap = BuildRecapText(episode),
-        Digest = BuildDigestText(comments),
+        CommentsSummary = BuildCommentsSummary(comments),
+        OpStatus = BuildOpStatus(episode, comments),
         Picks = BuildHeuristicPicks(comments),
         IsAiGenerated = false,
         Model = null,
@@ -232,78 +249,67 @@ public sealed partial class HostDigestService(
     private Task SaveStoredAsync() =>
         dom.SetStorageAsync(CacheStorageKey, JsonSerializer.Serialize(_stored, JsonOpts));
 
-    internal static string BuildRecapText(Episode ep)
-    {
-        var author = string.IsNullOrWhiteSpace(ep.Author) ? "the author" : NarrationText.Spoken(ep.Author);
-        var sentences = ExtractSentences(ep.Paragraphs);
-        if (sentences.Count == 0)
-            return $"{ep.Title} by {author} just wrapped up.";
-
-        var sb = new StringBuilder();
-        sb.Append(ep.Title.Trim());
-        if (!EndsSentence(ep.Title)) sb.Append('.');
-        sb.Append($" Told by {author}, the story opens as ");
-        sb.Append(LowerFirst(sentences[0]));
-
-        if (sentences.Count >= 3)
-        {
-            var mid = sentences[sentences.Count / 2];
-            if (!string.Equals(mid, sentences[0], StringComparison.Ordinal))
-            {
-                sb.Append(' ');
-                sb.Append(mid);
-            }
-        }
-
-        if (sentences.Count >= 2)
-        {
-            var last = sentences[^1];
-            if (!string.Equals(last, sentences[0], StringComparison.Ordinal))
-            {
-                sb.Append(" By the end, ");
-                sb.Append(LowerFirst(last));
-            }
-        }
-
-        return TruncateClean(sb.ToString(), 560);
-    }
-
-    internal static string BuildDigestText(IReadOnlyList<Comment> comments)
+    internal static string BuildCommentsSummary(IReadOnlyList<Comment> comments)
     {
         if (comments.Count == 0)
             return "No listener comments have been posted yet for this episode.";
 
         var topLevel = comments.Where(c => c.Depth == 0).OrderByDescending(c => c.Score).ToList();
-        var opUpdates = comments.Where(c => c.IsUpdate || c.IsOP).OrderByDescending(c => c.IsUpdate).ThenByDescending(c => c.Score).ToList();
-        var theories = topLevel.Where(c => ContainsAny(c.Text, TheoryWords)).ToList();
-        var corrections = topLevel.Where(c => ContainsAny(c.Text, CorrectionWords)).ToList();
+        var nonOpTop = topLevel.Where(c => !c.IsOP && !c.IsUpdate).ToList();
+        var suggestions = nonOpTop.Where(c => ContainsAny(c.Text, SuggestionWords)).ToList();
+        var theories = nonOpTop.Where(c => ContainsAny(c.Text, TheoryWords)).ToList();
+        var corrections = nonOpTop.Where(c => ContainsAny(c.Text, CorrectionWords)).ToList();
 
-        var parts = new List<string>();
-        parts.Add($"{comments.Count} {(comments.Count == 1 ? "comment" : "comments")} across {topLevel.Count} top-level threads.");
-
-        if (opUpdates.Count > 0)
+        var parts = new List<string>
         {
-            var op = opUpdates[0];
-            var tag = op.IsUpdate ? "OP shared an update" : "OP chimed in";
-            parts.Add($"{tag}: {SummarizeSnippet(op.Text, 150)}");
+            $"{comments.Count} {(comments.Count == 1 ? "comment" : "comments")} across {topLevel.Count} top-level threads."
+        };
+
+        var primary = suggestions.FirstOrDefault() ?? nonOpTop.FirstOrDefault() ?? topLevel.FirstOrDefault();
+        if (primary is not null)
+        {
+            var verb = suggestions.Contains(primary) ? "suggested" : "noted";
+            parts.Add($"Top commenter {NarrationText.Spoken(primary.Author)} {verb}: {SummarizeSnippet(primary.Text, 170)}");
         }
 
-        var top = topLevel.FirstOrDefault(c => opUpdates.Count == 0 || c.Id != opUpdates[0].Id);
-        if (top is not null)
+        var secondary = theories.FirstOrDefault(c => c.Id != primary?.Id)
+            ?? corrections.FirstOrDefault(c => c.Id != primary?.Id);
+        if (secondary is not null)
         {
-            parts.Add($"Top listener reaction from {NarrationText.Spoken(top.Author)}: {SummarizeSnippet(top.Text, 150)}");
-        }
-
-        if (theories.Count > 0 && theories[0].Id != top?.Id)
-        {
-            parts.Add($"Listener theory from {NarrationText.Spoken(theories[0].Author)}: {SummarizeSnippet(theories[0].Text, 130)}");
-        }
-        else if (corrections.Count > 0 && corrections[0].Id != top?.Id)
-        {
-            parts.Add($"Note from {NarrationText.Spoken(corrections[0].Author)}: {SummarizeSnippet(corrections[0].Text, 130)}");
+            var prefix = corrections.Contains(secondary) ? "Another clarification" : "Another listener theory";
+            parts.Add($"{prefix} from {NarrationText.Spoken(secondary.Author)}: {SummarizeSnippet(secondary.Text, 150)}");
         }
 
         return string.Join(" ", parts);
+    }
+
+    internal static string BuildOpStatus(Episode episode, IReadOnlyList<Comment> comments)
+    {
+        var opComments = comments
+            .Where(c => c.IsUpdate || c.IsOP)
+            .OrderByDescending(c => c.IsUpdate)
+            .ThenBy(c => c.Mins) // most recent first
+            .ThenByDescending(c => c.Score)
+            .ToList();
+
+        if (opComments.Count > 0)
+        {
+            var latest = opComments[0];
+            var sb = new StringBuilder();
+            sb.Append(latest.IsUpdate ? "Latest OP update: " : "OP followed up in the comments: ");
+            sb.Append(SummarizeSnippet(latest.Text, 240));
+            if (opComments.Count > 1)
+                sb.Append($" ({opComments.Count - 1} earlier OP {(opComments.Count == 2 ? "reply" : "replies")} in the thread.)");
+            return sb.ToString();
+        }
+
+        var postUpdate = episode.Paragraphs.LastOrDefault(p =>
+            p.Contains("update:", StringComparison.OrdinalIgnoreCase) ||
+            p.Contains("edit:", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(postUpdate))
+            return $"From the post's closing note: {SummarizeSnippet(postUpdate, 220)}";
+
+        return "OP has not posted any follow-up updates in the comments yet.";
     }
 
     internal static IReadOnlyList<CommentPick> BuildHeuristicPicks(IReadOnlyList<Comment> comments)
@@ -315,36 +321,18 @@ public sealed partial class HostDigestService(
 
         return comments
             .Where(c => c.Depth == 0)
-            .OrderByDescending(c => c.IsUpdate ? 1 : 0)
-            .ThenByDescending(c => c.IsOP ? 1 : 0)
+            .OrderByDescending(c => c.IsUpdate ? 2 : c.IsOP ? 1 : 0)
             .ThenByDescending(c => c.Score + replyCounts.GetValueOrDefault(c.Id) * 5)
-            .Take(10)
+            .Take(8)
             .Select(c =>
             {
                 var reason = c.IsUpdate ? "OP update"
-                    : c.IsOP ? "OP reply"
-                    : replyCounts.GetValueOrDefault(c.Id) >= 2 ? "Active thread"
-                    : "Top reaction";
+                    : c.IsOP ? "OP follow-up"
+                    : replyCounts.GetValueOrDefault(c.Id) >= 2 ? "Deepens the thread"
+                    : "Top listener insight";
                 return new CommentPick(c.Id, reason);
             })
             .ToList();
-    }
-
-    private static List<string> ExtractSentences(IReadOnlyList<string> paragraphs)
-    {
-        var result = new List<string>();
-        foreach (var raw in paragraphs)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            var parts = SentenceSplitRegex().Split(raw.Trim());
-            foreach (var p in parts)
-            {
-                var s = CollapseSpace(p);
-                if (s.Length >= 20) result.Add(EndsSentence(s) ? s : s + ".");
-                if (result.Count >= 16) return result;
-            }
-        }
-        return result;
     }
 
     private static string SummarizeSnippet(string text, int maxLen)
@@ -375,9 +363,6 @@ public sealed partial class HostDigestService(
 
     private static string CollapseSpace(string s) => WhitespaceRegex().Replace(s, " ").Trim();
     private static bool EndsSentence(string s) => s.Length > 0 && ".!?…".Contains(s[^1]);
-    private static string LowerFirst(string s) => s.Length > 1 && char.IsUpper(s[0]) && !char.IsUpper(s[1])
-        ? char.ToLowerInvariant(s[0]) + s[1..]
-        : s;
 
     [GeneratedRegex(@"(?<=[.!?])\s+")]
     private static partial Regex SentenceSplitRegex();
@@ -389,8 +374,8 @@ public sealed partial class HostDigestService(
     {
         public string EpisodeId { get; set; } = string.Empty;
         public string Model { get; set; } = string.Empty;
-        public string Recap { get; set; } = string.Empty;
-        public string Digest { get; set; } = string.Empty;
+        public string CommentsSummary { get; set; } = string.Empty;
+        public string OpStatus { get; set; } = string.Empty;
         public List<CachedPick> Picks { get; set; } = new();
         public DateTimeOffset GeneratedAt { get; set; }
 
@@ -398,8 +383,8 @@ public sealed partial class HostDigestService(
         {
             EpisodeId = EpisodeId,
             Model = Model,
-            Recap = Recap,
-            Digest = Digest,
+            CommentsSummary = CommentsSummary,
+            OpStatus = OpStatus,
             Picks = Picks.Select(p => new CommentPick(p.CommentId, p.Reason)).ToList(),
             IsAiGenerated = true,
             GeneratedAt = GeneratedAt
@@ -409,8 +394,8 @@ public sealed partial class HostDigestService(
         {
             EpisodeId = d.EpisodeId,
             Model = d.Model ?? SmartSettingsService.DefaultModel,
-            Recap = d.Recap,
-            Digest = d.Digest,
+            CommentsSummary = d.CommentsSummary,
+            OpStatus = d.OpStatus,
             Picks = d.Picks.Select(p => new CachedPick { CommentId = p.CommentId, Reason = p.Reason }).ToList(),
             GeneratedAt = d.GeneratedAt
         };

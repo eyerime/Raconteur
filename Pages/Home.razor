@@ -21,7 +21,7 @@
 
         <StoryReader Visible="_showReader" Loading="_storyLoading" Ep="_selected" ChannelName="@NameOf(_selected?.ChannelId)"
                      FontSize="Settings.Current.FontSize" Digest="ActiveDigest"
-                     ActiveRange="@ActiveStoryRange" ActiveRecapRange="@ActiveRecapRange" ActiveDigestRange="@ActiveDigestRange"
+                     ActiveRange="@ActiveStoryRange" ActiveDigestRange="@ActiveDigestRange"
                      ActivePaused="@(!Player.IsPlaying)"
                      OnFontSizeChange="SetFontSize" OnToggleSave="ToggleSave" OnBack="BackToList">
             @if (_selected is not null)

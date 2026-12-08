@@ -9,7 +9,7 @@ public sealed record StoryNarration(string Text, int TitleLength, IReadOnlyList<
 
 public sealed record CommentNarration(string Text, int TextStart);
 
-public sealed record HostNarration(string Text, int BodyStart);
+public sealed record DigestNarration(string Text, int CommentsStart, int CommentsLength, int OpStatusStart, int OpStatusLength);
 
 /// <summary>Builds the text the speech engine reads, maps offsets back to UI text, and estimates duration.</summary>
 public static class NarrationText
@@ -42,25 +42,28 @@ public static class NarrationText
         return new CommentNarration(prefix + c.Text, prefix.Length);
     }
 
-    public static HostNarration BuildRecap(string recap)
+    public static DigestNarration BuildDigest(string commentsSummary, string opStatus)
     {
-        const string prefix = "Here is a quick recap. ";
-        return new HostNarration(prefix + recap, prefix.Length);
-    }
+        var sb = new StringBuilder();
+        sb.Append("What the comments suggested. ");
+        var commentsStart = sb.Length;
+        sb.Append(commentsSummary);
+        var commentsLength = commentsSummary.Length;
 
-    public static HostNarration BuildDigest(string digest)
-    {
-        const string prefix = "Here is what listeners are saying in the comments. ";
-        return new HostNarration(prefix + digest, prefix.Length);
+        sb.Append("\n\nCurrent state of the OP. ");
+        var opStart = sb.Length;
+        sb.Append(opStatus);
+        var opLength = opStatus.Length;
+
+        return new DigestNarration(sb.ToString(), commentsStart, commentsLength, opStart, opLength);
     }
 
     public static string ForStory(Episode ep) => BuildStory(ep).Text;
 
     public static string ForComment(Comment c) => BuildComment(c).Text;
 
-    public static string ForRecap(string recap) => BuildRecap(recap).Text;
-
-    public static string ForDigest(string digest) => BuildDigest(digest).Text;
+    public static string ForDigest(HostDigest digest) =>
+        BuildDigest(digest.CommentsSummary, digest.OpStatus).Text;
 
     /// <summary>Clips a segment-level range [rangeStart, rangeEnd) onto a local slice [spanStart, spanStart + spanLength).</summary>
     public static (int Start, int End)? Clip((int Start, int End)? range, int spanStart, int spanLength)

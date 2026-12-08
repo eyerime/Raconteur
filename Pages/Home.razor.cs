@@ -55,11 +55,6 @@ public partial class Home : IDisposable
             ? Player.ActiveRange
             : null;
 
-    private (int Start, int End)? ActiveRecapRange =>
-        _selected is not null && Player.Episode?.Id == _selected.Id && Player.Started && Player.CurrentSegment?.Kind == SegmentKind.Recap
-            ? Player.ActiveRange
-            : null;
-
     private (int Start, int End)? ActiveDigestRange =>
         _selected is not null && Player.Episode?.Id == _selected.Id && Player.Started && Player.CurrentSegment?.Kind == SegmentKind.CommentsDigest
             ? Player.ActiveRange
@@ -223,7 +218,8 @@ public partial class Home : IDisposable
             {
                 _selected = loaded;
                 ReplaceInLists(loaded);
-                if (Player.Episode?.Id == loaded.Id && Player.Episode.Paragraphs.Count == 0)
+                if ((Player.Episode?.Id == loaded.Id && Player.Episode.Paragraphs.Count == 0)
+                    || (!Player.Started && !Player.IsPlaying && Player.Episode?.Id != loaded.Id))
                 {
                     await Player.LoadAsync(loaded);
                 }

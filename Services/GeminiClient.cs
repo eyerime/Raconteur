@@ -43,6 +43,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
     private const int MaxStoryChars = 10000;
     private const int MaxCommentsSent = 40;
     private const int MaxCommentChars = 420;
+    private const int MaxOpCommentChars = 750;
 
     private static readonly string[] ExcludedModelMarkers =
         ["-tts", "-image", "-live", "embedding", "robotics", "computer-use", "deep-research", "nano-banana", "transcribe"];
@@ -59,20 +60,20 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         type = "object",
         properties = new
         {
-            recap = new
+            commentsSummary = new
             {
                 type = "string",
-                description = "A clear 2-4 sentence spoken recap of what happened in the story. Plain text only, no markdown."
+                description = "A natural 2-4 sentence spoken synthesis gathering what the comments suggested: theories, advice, verdicts, explanations, corrections, and notable reactions. Do NOT recap or summarize the main story post. Plain text only, no markdown."
             },
-            digest = new
+            opStatus = new
             {
                 type = "string",
-                description = "A 2-4 sentence spoken digest of what the comments add: OP updates, theories, corrections, and notable reactions. Plain text only, no markdown."
+                description = "Up-to-date details on the current state of the OP based on OP's comments, updates, edits, or follow-ups (what happened next, how OP is doing now, or clarifications). If OP has not posted any updates or comments, state that clearly in one short sentence. Plain text only, no markdown."
             },
             commentPicks = new
             {
                 type = "array",
-                description = "Up to 10 top-level comment IDs ordered from most insightful/relevant to least, each with a short reason.",
+                description = "Up to 8 top-level comment IDs ordered from best to worst that add the most storytelling value after the main post (OP updates, follow-up context, compelling theories, or vivid reactions), each with a brief reason.",
                 items = new
                 {
                     type = "object",
@@ -85,7 +86,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                 }
             }
         },
-        required = new[] { "recap", "digest", "commentPicks" }
+        required = new[] { "commentsSummary", "opStatus", "commentPicks" }
     };
 
     public async Task<SmartKeyTestResult> TestKeyAsync(string apiKey, string model, CancellationToken ct = default)
@@ -155,7 +156,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
             {
                 var detail = string.IsNullOrWhiteSpace(apiError?.Message)
                     ? $"HTTP {(int)lastStatus}"
-                    : ClampText(apiError.Message, 140);
+                    : ClampText(apiError.Message, 140).TrimEnd('.');
                 var picked = available.Models.Take(5).ToList();
                 var suggestion = picked.Count > 0
                     ? $" Pick an available model below ({string.Join(", ", picked)})."
@@ -206,11 +207,27 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         {
             HttpResponseMessage? successRes = null;
             HttpStatusCode lastStatus = 0;
+            ApiErrorDto? lastError = null;
+            var useLegacySchemaField = false;
 
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 using var req = new HttpRequestMessage(HttpMethod.Post, url);
                 req.Headers.TryAddWithoutValidation("x-goog-api-key", cleanKey);
+                object generationConfig = useLegacySchemaField
+                    ? new
+                    {
+                        responseMimeType = "application/json",
+                        responseSchema = DigestSchema,
+                        maxOutputTokens = 4096
+                    }
+                    : new
+                    {
+                        responseMimeType = "application/json",
+                        responseJsonSchema = DigestSchema,
+                        maxOutputTokens = 4096
+                    };
+
                 req.Content = JsonContent.Create(new
                 {
                     systemInstruction = new
@@ -219,7 +236,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                         {
                             new
                             {
-                                text = "You are a concise, natural audio podcast host summarizing a Reddit story and its discussion. Write plain spoken English with no markdown formatting, bullet characters, or asterisks. Return valid JSON matching the schema."
+                                text = "You are a concise, natural audio podcast host speaking right after the main Reddit story ends. Do NOT recap or retell the main story — the listener just heard it. Instead: (1) gather what the comments suggested (theories, verdicts, advice, corrections, notable reactions), (2) report up-to-date details on the current state of the OP from OP's comments/updates/edits, and (3) select the top-level comments that best continue or enrich the storytelling after the main post. Write plain spoken English with no markdown, bullet characters, or asterisks. Return valid JSON matching the schema."
                             }
                         }
                     },
@@ -227,12 +244,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                     {
                         new { role = "user", parts = new[] { new { text = prompt } } }
                     },
-                    generationConfig = new
-                    {
-                        responseMimeType = "application/json",
-                        responseJsonSchema = DigestSchema,
-                        maxOutputTokens = 2048
-                    }
+                    generationConfig
                 }, options: JsonOpts);
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -246,7 +258,14 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                     break;
                 }
 
+                lastError = await TryReadErrorAsync(res, timeout.Token);
                 res.Dispose();
+                var keyRejected = lastError?.Message?.Contains("API key", StringComparison.OrdinalIgnoreCase) == true;
+                if (attempt == 0 && !useLegacySchemaField && lastStatus == HttpStatusCode.BadRequest && !keyRejected)
+                {
+                    useLegacySchemaField = true;
+                    continue;
+                }
                 if (attempt == 0 && lastStatus is HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
                 {
                     await Task.Delay(700, ct);
@@ -257,13 +276,15 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
 
             if (successRes is null)
             {
-                var failure = lastStatus switch
-                {
-                    HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound =>
-                        GeminiFailureKind.InvalidKey,
-                    (HttpStatusCode)429 => GeminiFailureKind.QuotaExceeded,
-                    _ => GeminiFailureKind.NetworkOrTimeout
-                };
+                var keyError400 = lastStatus == HttpStatusCode.BadRequest
+                    && lastError?.Message?.Contains("API key", StringComparison.OrdinalIgnoreCase) == true;
+                var failure = keyError400 || lastStatus is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+                    ? GeminiFailureKind.InvalidKey
+                    : lastStatus == (HttpStatusCode)429
+                    ? GeminiFailureKind.QuotaExceeded
+                    : lastStatus is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
+                    ? GeminiFailureKind.InvalidResponse
+                    : GeminiFailureKind.NetworkOrTimeout;
                 return new GeminiDigestOutcome(false, null, failure);
             }
 
@@ -290,15 +311,15 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                     return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
 
                 var parsed = JsonSerializer.Deserialize<DigestPayloadDto>(rawJson, JsonOpts);
-                if (parsed is null || string.IsNullOrWhiteSpace(parsed.Recap) || string.IsNullOrWhiteSpace(parsed.Digest))
+                if (parsed is null || string.IsNullOrWhiteSpace(parsed.CommentsSummary) || string.IsNullOrWhiteSpace(parsed.OpStatus))
                     return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
 
                 var picks = ValidatePicks(parsed.CommentPicks, topLevelIds);
                 var digest = new HostDigest
                 {
                     EpisodeId = episode.Id,
-                    Recap = ClampText(parsed.Recap, 1400),
-                    Digest = ClampText(parsed.Digest, 1400),
+                    CommentsSummary = ClampText(parsed.CommentsSummary, 1400),
+                    OpStatus = ClampText(parsed.OpStatus, 1000),
                     Picks = picks,
                     IsAiGenerated = true,
                     Model = cleanModel,
@@ -369,8 +390,9 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
     }
 
     private static int ModelPriority(string id) =>
-        id.Equals("gemini-flash-latest", StringComparison.OrdinalIgnoreCase) ? 100
+        id.Equals("gemini-flash-lite-latest", StringComparison.OrdinalIgnoreCase) ? 100
         : id.Contains("flash-lite", StringComparison.OrdinalIgnoreCase) ? 90
+        : id.Equals("gemini-flash-latest", StringComparison.OrdinalIgnoreCase) ? 85
         : id.Contains("flash", StringComparison.OrdinalIgnoreCase) ? 80
         : id.Contains("hydrogen", StringComparison.OrdinalIgnoreCase) ? 70
         : 10;
@@ -379,16 +401,16 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Title: {episode.Title}");
-        sb.AppendLine($"Author: {episode.Author}");
+        sb.AppendLine($"OP Author: {episode.Author}");
         sb.AppendLine();
-        sb.AppendLine("Story:");
+        sb.AppendLine("Story context (DO NOT recap this story — use it only to understand the comments and OP updates):");
         sb.AppendLine(TruncateStory(episode.Paragraphs));
         sb.AppendLine();
         sb.AppendLine($"Comments ({comments.Count} shown):");
 
         if (comments.Count == 0)
         {
-            sb.AppendLine("(No comments available yet. State briefly in the digest that there are no comments yet and return an empty commentPicks array.)");
+            sb.AppendLine("(No comments available yet. State briefly in commentsSummary and opStatus that no comments or OP updates are posted yet, and return an empty commentPicks array.)");
         }
         else
         {
@@ -399,11 +421,12 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                 if (c.IsUpdate) flags.Add("UPDATE");
                 if (c.Depth > 0) flags.Add("REPLY");
                 var flagLabel = flags.Count > 0 ? $" [{string.Join(",", flags)}]" : "";
-                var snippet = ClampText(c.Text.Replace('\n', ' ').Trim(), MaxCommentChars);
+                var cap = c.IsOP || c.IsUpdate ? MaxOpCommentChars : MaxCommentChars;
+                var snippet = ClampText(c.Text.Replace('\n', ' ').Trim(), cap);
                 sb.AppendLine($"- id={c.Id} author={c.Author} score={c.Score}{flagLabel}: {snippet}");
             }
             sb.AppendLine();
-            sb.AppendLine("Only choose commentId values from top-level comments (entries without [REPLY]) for commentPicks.");
+            sb.AppendLine("Only choose commentId values from top-level comments (entries without [REPLY]) for commentPicks, prioritizing those that add the best storytelling follow-up after the main story.");
         }
 
         return sb.ToString();
@@ -415,7 +438,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         var full = string.Join("\n\n", paragraphs);
         if (full.Length <= MaxStoryChars) return full;
 
-        var headLen = (int)(MaxStoryChars * 0.65);
+        var headLen = (int)(MaxStoryChars * 0.55);
         var tailLen = MaxStoryChars - headLen - 40;
         var head = full[..headLen].TrimEnd();
         var tail = full[^tailLen..].TrimStart();
@@ -429,7 +452,7 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         var result = new List<Comment>(MaxCommentsSent);
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        // Prioritize OP updates and OP replies, then highest-scored top-level comments, then remaining comments.
+        // Prioritize OP updates and OP replies so current state of OP is always captured, then top-scored threads.
         foreach (var c in comments
             .OrderByDescending(c => c.IsUpdate ? 2 : c.IsOP ? 1 : 0)
             .ThenBy(c => c.Depth)
@@ -456,9 +479,9 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
             if (string.IsNullOrEmpty(id) || !topLevelIds.Contains(id) || !seen.Add(id))
                 continue;
 
-            var reason = string.IsNullOrWhiteSpace(item?.Reason) ? "Relevant comment" : ClampText(item.Reason, 120);
+            var reason = string.IsNullOrWhiteSpace(item?.Reason) ? "Adds to the story" : ClampText(item.Reason, 120);
             list.Add(new CommentPick(id, reason));
-            if (list.Count >= 10) break;
+            if (list.Count >= 8) break;
         }
         return list;
     }
@@ -519,8 +542,8 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
 
     private sealed class DigestPayloadDto
     {
-        public string? Recap { get; set; }
-        public string? Digest { get; set; }
+        public string? CommentsSummary { get; set; }
+        public string? OpStatus { get; set; }
         public List<CommentPickDto>? CommentPicks { get; set; }
     }
 

@@ -80,7 +80,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
     public async Task PlayEpisodeAsync(Episode episode)
     {
         await SetEpisodeAsync(episode);
-        TriggerHostPrefetch(episode);
+        _ = TriggerHostPrefetchAsync(episode);
         await SpeakAsync(0);
     }
 
@@ -125,14 +125,36 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
 
     public async Task RebuildQueueAsync()
     {
-        if (Episode is null) return;
+        var ep = Episode;
+        if (ep is null) return;
+
         var current = CurrentSegment;
-        var next = await BuildQueueAsync(Episode, _settings.Current.Mode);
+        var prevNarration = current?.Narration;
+        var next = await BuildQueueAsync(ep, _settings.Current.Mode);
+        if (Episode?.Id != ep.Id) return; // episode switched while awaiting comments
+
         var idx = current is null ? -1 : next.FindIndex(s => s.Id == current.Id);
         _queue = next;
+
         if (idx >= 0)
         {
-            SegmentIndex = idx; // speech continues untouched
+            SegmentIndex = idx;
+            if (IsPlaying && current is not null && next[idx].Kind == SegmentKind.CommentsDigest &&
+                !string.Equals(prevNarration, next[idx].Narration, StringComparison.Ordinal))
+            {
+                _progress = 0;
+                ActiveRange = null;
+                _ = SpeakAsync(0);
+                return;
+            }
+            Changed?.Invoke();
+        }
+        else if (Started && current is null && next.Count > 1)
+        {
+            // E.g. user was at Queue finished and just enabled Smart mode; stage the new host segment without auto-playing.
+            SegmentIndex = 1;
+            _progress = 0;
+            ActiveRange = null;
             Changed?.Invoke();
         }
         else
@@ -142,8 +164,9 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
             ActiveRange = null;
             ApplyPosition();
         }
-        if (IsPlaying && CurrentSegment?.Kind == SegmentKind.Story && Episode is not null)
-            TriggerHostPrefetch(Episode);
+
+        if (IsPlaying && Episode is not null)
+            _ = TriggerHostPrefetchAsync(Episode);
     }
 
     private async Task<List<Segment>> BuildQueueAsync(Episode ep, NarrateMode mode)
@@ -160,46 +183,38 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
 
         var digest = _host.GetDigest(ep.Id);
         var useHost = _host.IsHostActive || digest is not null;
-        var n = Format.ModeCount(mode);
+        var modeCount = Format.ModeCount(mode);
 
         IReadOnlyList<Comment>? allComments = null;
-        if (useHost || n > 0)
+        if (useHost || modeCount > 0)
             allComments = await AllCommentsAsync(ep.Id);
 
         if (useHost)
         {
             digest ??= _host.BuildFallback(ep, allComments ?? Array.Empty<Comment>());
-            var recapNarration = NarrationText.ForRecap(digest.Recap);
-            list.Add(new Segment
-            {
-                Id = $"{ep.Id}-recap",
-                Kind = SegmentKind.Recap,
-                EpisodeId = ep.Id,
-                Title = "Story recap",
-                Author = digest.IsAiGenerated ? "Host · Smart AI" : "Host",
-                Text = digest.Recap,
-                Narration = recapNarration,
-                Seconds = NarrationText.EstimateSeconds(recapNarration)
-            });
-
-            var digestNarration = NarrationText.ForDigest(digest.Digest);
+            var digestNarration = NarrationText.ForDigest(digest);
             list.Add(new Segment
             {
                 Id = $"{ep.Id}-digest",
                 Kind = SegmentKind.CommentsDigest,
                 EpisodeId = ep.Id,
-                Title = "Comments digest",
+                Title = "Comments & OP update",
                 Author = digest.IsAiGenerated ? "Host · Smart AI" : "Host",
-                Text = digest.Digest,
+                Text = $"{digest.CommentsSummary} {digest.OpStatus}",
                 Narration = digestNarration,
                 Seconds = NarrationText.EstimateSeconds(digestNarration)
             });
         }
 
-        if (n > 0)
+        // When Smart mode is active and NarrateMode is Off, queue up to 5 AI/host-picked storytelling comments automatically.
+        var commentCount = modeCount > 0
+            ? modeCount
+            : (useHost && digest is not null && digest.Picks.Count > 0 ? Math.Min(5, digest.Picks.Count) : 0);
+
+        if (commentCount > 0)
         {
             var ordered = OrderComments(ep.Id, allComments ?? Array.Empty<Comment>(), digest);
-            list.AddRange(ordered.Take(n).Select(CommentSegment));
+            list.AddRange(ordered.Take(commentCount).Select(CommentSegment));
         }
         return list;
     }
@@ -233,17 +248,12 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         catch (CommentException) { return Array.Empty<Comment>(); } // the story still plays without comments
     }
 
-    private void TriggerHostPrefetch(Episode ep)
+    private async Task TriggerHostPrefetchAsync(Episode ep)
     {
         if (!_host.IsHostActive || ep.Paragraphs.Count == 0) return;
-        _ = PrefetchAsync(ep);
-
-        async Task PrefetchAsync(Episode target)
-        {
-            var comments = await AllCommentsAsync(target.Id);
-            if (Episode?.Id == target.Id)
-                _host.PrepareInBackground(target, comments);
-        }
+        var comments = await AllCommentsAsync(ep.Id);
+        if (Episode?.Id == ep.Id)
+            _host.PrepareInBackground(ep, comments);
     }
 
     private void OnHostChanged() => _ = RebuildQueueAsync();
@@ -286,8 +296,8 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         }
         else
         {
-            if (CurrentSegment?.Kind == SegmentKind.Story && Episode is not null)
-                TriggerHostPrefetch(Episode);
+            if (Episode is not null)
+                _ = TriggerHostPrefetchAsync(Episode);
             _ = SpeakAsync(_progress);
         }
     }
@@ -390,9 +400,7 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         var seg = CurrentSegment;
         if (seg is null) { Finish(); return; }
 
-        if (seg.Kind == SegmentKind.Story && Episode is not null)
-            TriggerHostPrefetch(Episode);
-
+        var ep = Episode;
         var gen = ++_gen;
         _progress = Math.Clamp(fraction, 0, 0.99);
         HasError = false;
@@ -403,6 +411,27 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         _hasUtterance = true;
         Changed?.Invoke();
         _ticker ??= TickLoopAsync();
+
+        if (ep is not null && _host.IsHostActive)
+        {
+            if (seg.Kind == SegmentKind.CommentsDigest)
+            {
+                // Ensure comments + Gemini request have started, then wait briefly so TTS reads the AI result.
+                await TriggerHostPrefetchAsync(ep);
+                if (gen != _gen || Episode?.Id != ep.Id) return;
+                await _host.WaitIfInFlightAsync(ep.Id, TimeSpan.FromSeconds(4));
+                if (gen != _gen || Episode?.Id != ep.Id) return;
+                _queue = await BuildQueueAsync(ep, _settings.Current.Mode);
+                if (gen != _gen || Episode?.Id != ep.Id) return;
+                seg = CurrentSegment;
+                if (seg is null) { Finish(); return; }
+                Changed?.Invoke();
+            }
+            else
+            {
+                _ = TriggerHostPrefetchAsync(ep);
+            }
+        }
 
         try
         {
@@ -465,18 +494,37 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         Changed?.Invoke();
     }
 
-    private void OnEnded(int gen)
+    private void OnEnded(int gen) => _ = OnEndedAsync(gen);
+
+    private async Task OnEndedAsync(int gen)
     {
         if (gen != _gen) return;
         _hasUtterance = false;
         ActiveRange = null;
-        if (CurrentSegment?.Kind == SegmentKind.Story && Episode is { } episode) _ = MarkListenedAsync(episode);
+
+        var finishedKind = CurrentSegment?.Kind;
+        var episode = Episode;
+        if (finishedKind == SegmentKind.Story && episode is not null)
+        {
+            _ = MarkListenedAsync(episode);
+            if (_host.IsHostActive)
+            {
+                Buffering = true;
+                Changed?.Invoke();
+                await TriggerHostPrefetchAsync(episode);
+                if (gen != _gen || Episode?.Id != episode.Id) return;
+                await _host.WaitIfInFlightAsync(episode.Id, TimeSpan.FromSeconds(4));
+                if (gen != _gen || Episode?.Id != episode.Id) return;
+                _queue = await BuildQueueAsync(episode, _settings.Current.Mode);
+                if (gen != _gen || Episode?.Id != episode.Id) return;
+            }
+        }
 
         if (SegmentIndex + 1 < _queue.Count)
         {
             SegmentIndex++;
             _progress = 0;
-            _ = SpeakAsync(0);
+            await SpeakAsync(0);
         }
         else Finish();
     }
