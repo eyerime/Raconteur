@@ -39,6 +39,7 @@ public interface IGeminiClient
 public sealed class GeminiClient(HttpClient http) : IGeminiClient
 {
     private const string EndpointPrefix = "https://generativelanguage.googleapis.com/v1beta/models/";
+    private const string ModelsListUrl = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=25";
     private const int MaxStoryChars = 10000;
     private const int MaxCommentsSent = 40;
     private const int MaxCommentChars = 420;
@@ -98,43 +99,68 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
 
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, url);
-            req.Headers.TryAddWithoutValidation("x-goog-api-key", cleanKey);
-            req.Content = JsonContent.Create(new
+            HttpStatusCode lastStatus = 0;
+            string? apiStatus = null;
+
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                contents = new[]
+                using var req = new HttpRequestMessage(HttpMethod.Post, url);
+                req.Headers.TryAddWithoutValidation("x-goog-api-key", cleanKey);
+                req.Content = JsonContent.Create(new
                 {
-                    new { parts = new[] { new { text = "Reply with OK." } } }
-                },
-                generationConfig = new
+                    contents = new[]
+                    {
+                        new { role = "user", parts = new[] { new { text = "Reply with OK." } } }
+                    },
+                    generationConfig = new
+                    {
+                        maxOutputTokens = 64
+                    }
+                }, options: JsonOpts);
+
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                using var res = await http.SendAsync(req, timeout.Token);
+                lastStatus = res.StatusCode;
+
+                if (res.IsSuccessStatusCode)
                 {
-                    maxOutputTokens = 16
+                    var body = await res.Content.ReadFromJsonAsync<GenerateResponse>(JsonOpts, timeout.Token);
+                    if (body?.PromptFeedback?.BlockReason is not null)
+                        return new SmartKeyTestResult(false, "Request was blocked by safety filters.");
+                    return new SmartKeyTestResult(true, $"Key verified with {cleanModel}.");
                 }
-            }, options: JsonOpts);
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            using var res = await http.SendAsync(req, timeout.Token);
-
-            if (res.IsSuccessStatusCode)
-            {
-                var body = await res.Content.ReadFromJsonAsync<GenerateResponse>(JsonOpts, timeout.Token);
-                if (body?.PromptFeedback?.BlockReason is not null)
-                    return new SmartKeyTestResult(false, "Request was blocked by safety filters.");
-                return new SmartKeyTestResult(true, $"Key verified with {cleanModel}.");
+                apiStatus = await TryReadErrorStatusAsync(res, timeout.Token);
+                if (attempt == 0 && res.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
+                {
+                    await Task.Delay(700, ct);
+                    continue;
+                }
+                break;
             }
 
-            return res.StatusCode switch
+            if (lastStatus is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                return new SmartKeyTestResult(false, "API key or model was rejected by Google AI Studio.");
+
+            if (lastStatus == (HttpStatusCode)429)
+                return new SmartKeyTestResult(false, "Quota exceeded for this key. Try again later.");
+
+            // Check /v1beta/models to verify key validity and surface available model IDs if the chosen model failed (404/5xx).
+            var available = await TryListAvailableModelsAsync(cleanKey, ct);
+            if (available.KeyValid)
             {
-                HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
-                    new SmartKeyTestResult(false, "API key or model was rejected by Google AI Studio."),
-                HttpStatusCode.NotFound =>
-                    new SmartKeyTestResult(false, $"Model \"{cleanModel}\" was not found."),
-                (HttpStatusCode)429 =>
-                    new SmartKeyTestResult(false, "Quota exceeded for this key. Try again later."),
-                _ =>
-                    new SmartKeyTestResult(false, "Google AI Studio returned a temporary error. Try again.")
-            };
+                var suggestion = available.Models.Count > 0
+                    ? $" Available models include: {string.Join(", ", available.Models.Take(3))}."
+                    : "";
+                return lastStatus == HttpStatusCode.NotFound
+                    ? new SmartKeyTestResult(false, $"Key is valid, but model \"{cleanModel}\" was not found.{suggestion}")
+                    : new SmartKeyTestResult(false, $"Key is valid, but \"{cleanModel}\" returned HTTP {(int)lastStatus}{(apiStatus is null ? "" : $" ({apiStatus})")}.{suggestion}");
+            }
+
+            return lastStatus == HttpStatusCode.NotFound
+                ? new SmartKeyTestResult(false, $"Model \"{cleanModel}\" was not found.")
+                : new SmartKeyTestResult(false, $"Google AI Studio returned a temporary error (HTTP {(int)lastStatus}). Try again.");
         }
         catch (OperationCanceledException)
         {
@@ -170,39 +196,60 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
 
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, url);
-            req.Headers.TryAddWithoutValidation("x-goog-api-key", cleanKey);
-            req.Content = JsonContent.Create(new
+            HttpResponseMessage? successRes = null;
+            HttpStatusCode lastStatus = 0;
+
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                systemInstruction = new
+                using var req = new HttpRequestMessage(HttpMethod.Post, url);
+                req.Headers.TryAddWithoutValidation("x-goog-api-key", cleanKey);
+                req.Content = JsonContent.Create(new
                 {
-                    parts = new[]
+                    systemInstruction = new
                     {
-                        new
+                        parts = new[]
                         {
-                            text = "You are a concise, natural audio podcast host summarizing a Reddit story and its discussion. Write plain spoken English with no markdown formatting, bullet characters, or asterisks. Return valid JSON matching the schema."
+                            new
+                            {
+                                text = "You are a concise, natural audio podcast host summarizing a Reddit story and its discussion. Write plain spoken English with no markdown formatting, bullet characters, or asterisks. Return valid JSON matching the schema."
+                            }
                         }
+                    },
+                    contents = new[]
+                    {
+                        new { role = "user", parts = new[] { new { text = prompt } } }
+                    },
+                    generationConfig = new
+                    {
+                        responseMimeType = "application/json",
+                        responseJsonSchema = DigestSchema,
+                        maxOutputTokens = 2048
                     }
-                },
-                contents = new[]
+                }, options: JsonOpts);
+
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                var res = await http.SendAsync(req, timeout.Token);
+                lastStatus = res.StatusCode;
+
+                if (res.IsSuccessStatusCode)
                 {
-                    new { role = "user", parts = new[] { new { text = prompt } } }
-                },
-                generationConfig = new
-                {
-                    responseMimeType = "application/json",
-                    responseJsonSchema = DigestSchema,
-                    maxOutputTokens = 2048
+                    successRes = res;
+                    break;
                 }
-            }, options: JsonOpts);
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
-            using var res = await http.SendAsync(req, timeout.Token);
+                res.Dispose();
+                if (attempt == 0 && lastStatus is HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
+                {
+                    await Task.Delay(700, ct);
+                    continue;
+                }
+                break;
+            }
 
-            if (!res.IsSuccessStatusCode)
+            if (successRes is null)
             {
-                var failure = res.StatusCode switch
+                var failure = lastStatus switch
                 {
                     HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound =>
                         GeminiFailureKind.InvalidKey,
@@ -212,41 +259,46 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
                 return new GeminiDigestOutcome(false, null, failure);
             }
 
-            var body = await res.Content.ReadFromJsonAsync<GenerateResponse>(JsonOpts, timeout.Token);
-            if (body is null)
-                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
-
-            if (!string.IsNullOrWhiteSpace(body.PromptFeedback?.BlockReason))
-                return new GeminiDigestOutcome(false, null, GeminiFailureKind.SafetyBlocked);
-
-            var candidate = body.Candidates?.FirstOrDefault();
-            if (candidate is null)
-                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
-
-            if (IsSafetyFinishReason(candidate.FinishReason))
-                return new GeminiDigestOutcome(false, null, GeminiFailureKind.SafetyBlocked);
-
-            var rawJson = ExtractJsonText(candidate);
-            if (string.IsNullOrWhiteSpace(rawJson))
-                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
-
-            var parsed = JsonSerializer.Deserialize<DigestPayloadDto>(rawJson, JsonOpts);
-            if (parsed is null || string.IsNullOrWhiteSpace(parsed.Recap) || string.IsNullOrWhiteSpace(parsed.Digest))
-                return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
-
-            var picks = ValidatePicks(parsed.CommentPicks, topLevelIds);
-            var digest = new HostDigest
+            using (successRes)
             {
-                EpisodeId = episode.Id,
-                Recap = ClampText(parsed.Recap, 1400),
-                Digest = ClampText(parsed.Digest, 1400),
-                Picks = picks,
-                IsAiGenerated = true,
-                Model = cleanModel,
-                GeneratedAt = DateTimeOffset.UtcNow
-            };
+                using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                readTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                var body = await successRes.Content.ReadFromJsonAsync<GenerateResponse>(JsonOpts, readTimeout.Token);
+                if (body is null)
+                    return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
 
-            return new GeminiDigestOutcome(true, digest, GeminiFailureKind.None);
+                if (!string.IsNullOrWhiteSpace(body.PromptFeedback?.BlockReason))
+                    return new GeminiDigestOutcome(false, null, GeminiFailureKind.SafetyBlocked);
+
+                var candidate = body.Candidates?.FirstOrDefault();
+                if (candidate is null)
+                    return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+
+                if (IsSafetyFinishReason(candidate.FinishReason))
+                    return new GeminiDigestOutcome(false, null, GeminiFailureKind.SafetyBlocked);
+
+                var rawJson = ExtractJsonText(candidate);
+                if (string.IsNullOrWhiteSpace(rawJson))
+                    return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+
+                var parsed = JsonSerializer.Deserialize<DigestPayloadDto>(rawJson, JsonOpts);
+                if (parsed is null || string.IsNullOrWhiteSpace(parsed.Recap) || string.IsNullOrWhiteSpace(parsed.Digest))
+                    return new GeminiDigestOutcome(false, null, GeminiFailureKind.InvalidResponse);
+
+                var picks = ValidatePicks(parsed.CommentPicks, topLevelIds);
+                var digest = new HostDigest
+                {
+                    EpisodeId = episode.Id,
+                    Recap = ClampText(parsed.Recap, 1400),
+                    Digest = ClampText(parsed.Digest, 1400),
+                    Picks = picks,
+                    IsAiGenerated = true,
+                    Model = cleanModel,
+                    GeneratedAt = DateTimeOffset.UtcNow
+                };
+
+                return new GeminiDigestOutcome(true, digest, GeminiFailureKind.None);
+            }
         }
         catch (JsonException)
         {
@@ -255,6 +307,45 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
         catch (Exception)
         {
             return new GeminiDigestOutcome(false, null, GeminiFailureKind.NetworkOrTimeout);
+        }
+    }
+
+    private async Task<string?> TryReadErrorStatusAsync(HttpResponseMessage res, CancellationToken ct)
+    {
+        try
+        {
+            var err = await res.Content.ReadFromJsonAsync<ErrorEnvelope>(JsonOpts, ct);
+            return err?.Error?.Status;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<(bool KeyValid, List<string> Models)> TryListAvailableModelsAsync(string cleanKey, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, ModelsListUrl);
+            req.Headers.TryAddWithoutValidation("x-goog-api-key", cleanKey);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            using var res = await http.SendAsync(req, timeout.Token);
+            if (!res.IsSuccessStatusCode) return (false, new());
+
+            var payload = await res.Content.ReadFromJsonAsync<ModelsListResponse>(JsonOpts, timeout.Token);
+            var ids = payload?.Models?
+                .Where(m => m.SupportedGenerationMethods?.Contains("generateContent", StringComparer.OrdinalIgnoreCase) == true)
+                .Select(m => SmartSettingsService.NormalizeModel(m.Name))
+                .Where(id => id.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList() ?? new();
+            return (true, ids);
+        }
+        catch
+        {
+            return (false, new());
         }
     }
 
@@ -411,5 +502,26 @@ public sealed class GeminiClient(HttpClient http) : IGeminiClient
     {
         public string? CommentId { get; set; }
         public string? Reason { get; set; }
+    }
+
+    private sealed class ErrorEnvelope
+    {
+        public ApiErrorDto? Error { get; set; }
+    }
+
+    private sealed class ApiErrorDto
+    {
+        public string? Status { get; set; }
+    }
+
+    private sealed class ModelsListResponse
+    {
+        public List<ModelInfoDto>? Models { get; set; }
+    }
+
+    private sealed class ModelInfoDto
+    {
+        public string? Name { get; set; }
+        public List<string>? SupportedGenerationMethods { get; set; }
     }
 }

@@ -43,7 +43,17 @@
                         <option value="@opt"></option>
                     }
                 </datalist>
-                <p class="mt-1.5 text-xs text-muted">Default: <code class="text-fg">@SmartSettingsService.DefaultModel</code> (also supports @string.Join(", ", SmartSettingsService.SuggestedModels.Skip(1))).</p>
+                <div class="mt-2 flex flex-wrap gap-1.5">
+                    @foreach (var opt in SmartSettingsService.SuggestedModels)
+                    {
+                        var modelOption = opt;
+                        var selected = string.Equals(_model.Trim(), modelOption, StringComparison.OrdinalIgnoreCase);
+                        <button type="button" disabled="@_testing" @onclick="() => SelectModel(modelOption)"
+                                class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors @(selected ? "border-accent/50 bg-accent/15 text-accent" : "border-line bg-raised text-muted hover:text-fg")">
+                            @modelOption
+                        </button>
+                    }
+                </div>
             </div>
 
             @if (_statusText is not null)
@@ -103,6 +113,12 @@
     private void OnModelInput(ChangeEventArgs e)
     {
         _model = e.Value?.ToString() ?? SmartSettingsService.DefaultModel;
+        _statusText = null;
+    }
+
+    private void SelectModel(string model)
+    {
+        _model = model;
         _statusText = null;
     }
 
