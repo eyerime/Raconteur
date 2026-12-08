@@ -12,7 +12,7 @@
                         OnMove="MoveSegment" OnClose="CloseQueue" Class="absolute right-4 bottom-full mb-2 max-h-[60vh] w-[400px] rounded-xl" />
         }
         <div class="h-1 bg-line"><div class="h-full bg-accent" style="width:@(PercentStyle)%"></div></div>
-        <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-6 px-6 py-3">
+        <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-4 py-3 lg:grid-cols-[1fr_auto_1fr] lg:gap-6 lg:px-6">
             <div class="min-w-0">
                 <p class="truncate text-sm font-semibold text-fg">@ep.Title</p>
                 <div class="flex items-center gap-2">
@@ -24,12 +24,13 @@
                 </div>
             </div>
             <TransportControls />
-            <div class="flex items-center justify-end gap-3">
+            <div class="flex items-center justify-end gap-2 lg:gap-3">
                 <PlayerOptions />
-                <VolumeControl />
-                <button type="button" @onclick="ToggleQueue" aria-expanded="@(_queueOpen ? "true" : "false")"
-                        class="flex h-8 items-center gap-2 rounded-full border border-line px-3 text-sm @(_queueOpen ? "bg-line text-fg" : "bg-raised text-muted hover:bg-line hover:text-fg")">
-                    <Icon Size="14" D="@IconPaths.Queue" /> Queue
+                <VolumeControl SliderWidthClass="w-16 lg:w-24" />
+                <button type="button" @onclick="ToggleQueue" aria-label="Queue" aria-expanded="@(_queueOpen ? "true" : "false")"
+                        class="flex h-8 items-center gap-2 rounded-full border border-line px-2.5 text-sm lg:px-3 @(_queueOpen ? "bg-line text-fg" : "bg-raised text-muted hover:bg-line hover:text-fg")">
+                    <Icon Size="14" D="@IconPaths.Queue" />
+                    <span class="hidden lg:inline">Queue</span>
                 </button>
             </div>
         </div>
