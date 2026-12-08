@@ -18,6 +18,8 @@ public static class ServiceRegistration
 
         services.AddSingleton<IDomInterop, DomInterop>();
         services.AddSingleton<IToastService, ToastService>();
+        services.AddSingleton<ISmartSettingsService, SmartSettingsService>();
+        services.AddSingleton<IGeminiClient, GeminiClient>();
         services.AddSingleton<INarratorService, NarratorService>();
         services.AddSingleton<IHostDigestService, HostDigestService>();
         services.AddSingleton<IPlayerService, PlayerQueueService>();

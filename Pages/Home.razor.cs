@@ -25,12 +25,14 @@ public partial class Home : IDisposable
     private bool _storyLoading;
     private bool _showReader; // mobile only: list vs reader
     private string? _importUrl;
+    private bool _smartOpen;
     private Channel? _removing;
 
     [Inject] private IChannelService Channels { get; set; } = default!;
     [Inject] private IFeedService Feeds { get; set; } = default!;
     [Inject] private IEpisodeStateService EpisodeStates { get; set; } = default!;
     [Inject] private ISettingsService Settings { get; set; } = default!;
+    [Inject] private ISmartSettingsService SmartSettings { get; set; } = default!;
     [Inject] private IHostDigestService HostDigest { get; set; } = default!;
     [Inject] private IPlayerService Player { get; set; } = default!;
     [Inject] private IToastService Toasts { get; set; } = default!;
@@ -76,9 +78,11 @@ public partial class Home : IDisposable
     {
         Player.Changed += OnPlayerChanged;
         HostDigest.Changed += OnHostChanged;
+        SmartSettings.Changed += OnSmartChanged;
     }
 
     private void OnHostChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnSmartChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void OnPlayerChanged()
     {
@@ -95,6 +99,7 @@ public partial class Home : IDisposable
     {
         Player.Changed -= OnPlayerChanged;
         HostDigest.Changed -= OnHostChanged;
+        SmartSettings.Changed -= OnSmartChanged;
     }
 
     // ---- routing and loading ----
@@ -107,7 +112,8 @@ public partial class Home : IDisposable
             {
                 var channelsTask = Channels.GetChannelsAsync();
                 var settingsTask = Settings.LoadAsync();
-                await Task.WhenAll(channelsTask, settingsTask);
+                var smartTask = SmartSettings.LoadAsync();
+                await Task.WhenAll(channelsTask, settingsTask, smartTask);
                 _channels = channelsTask.Result.ToList();
             }
             catch (Exception)
@@ -320,6 +326,11 @@ public partial class Home : IDisposable
 
     private void OpenImport(string url) => _importUrl = url;
     private void CloseImport() => _importUrl = null;
+
+    // ---- smart settings ----
+
+    private void OpenSmart() => _smartOpen = true;
+    private void CloseSmart() => _smartOpen = false;
 
     private async Task ConfirmImport(FeedPreview preview)
     {

@@ -6,7 +6,8 @@
 
 <div class="flex h-dvh flex-col bg-canvas text-fg">
     <div class="@(_showReader ? "hidden md:block" : "")">
-        <TopBar Channels="_channels" ActiveId="@_channelId" OnSelect="SelectChannel" OnRemove="AskRemove" OnImport="OpenImport" />
+        <TopBar Channels="_channels" ActiveId="@_channelId" SmartActive="@SmartSettings.HasKey"
+                OnSelect="SelectChannel" OnRemove="AskRemove" OnImport="OpenImport" OnOpenSmart="OpenSmart" />
     </div>
 
     <div class="flex min-h-0 flex-1">
@@ -37,6 +38,11 @@
 @if (_importUrl is not null)
 {
     <ImportDialog InitialUrl="@_importUrl" ExistingNames="_channels.Select(c => c.Name)" OnClose="CloseImport" OnConfirm="ConfirmImport" />
+}
+
+@if (_smartOpen)
+{
+    <SmartSettingsDialog OnClose="CloseSmart" />
 }
 
 @if (_removing is not null)

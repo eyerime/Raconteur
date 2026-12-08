@@ -1,0 +1,153 @@
+@inject ISmartSettingsService SmartSettings
+@inject IGeminiClient Gemini
+@inject IHostDigestService HostDigest
+@inject IToastService Toasts
+
+<Modal OnClose="OnClose" Label="Smart mode settings" Wide="true">
+    <div class="@Ui.Panel max-h-[85vh] overflow-y-auto">
+        <div class="flex items-start justify-between gap-3">
+            <div>
+                <h2 class="text-lg font-bold text-fg">Smart mode</h2>
+                <p class="mt-1 text-xs text-muted">Bring your own Google AI Studio key for a post-story recap, comments digest, and curated comment picks.</p>
+            </div>
+            <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold @(SmartSettings.HasKey ? "bg-accent/15 text-accent" : "bg-raised text-muted")">
+                @(SmartSettings.HasKey ? "Key saved" : "Off")
+            </span>
+        </div>
+
+        <form class="mt-4 space-y-4" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <div>
+                <div class="flex items-center justify-between gap-2">
+                    <label for="smart-api-key" class="text-xs font-semibold text-fg">Google AI Studio API key</label>
+                    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer"
+                       class="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
+                        Get a free key <Icon Size="12" D="@IconPaths.External" />
+                    </a>
+                </div>
+                <input id="smart-api-key" type="password" value="@_apiKey" @oninput="OnKeyInput"
+                       autocomplete="off" spellcheck="false" disabled="@_testing"
+                       placeholder="AIza…"
+                       class="mt-1.5 h-10 w-full rounded-full border border-line bg-raised px-4 text-sm text-fg placeholder:text-muted outline-none focus:border-accent" />
+                <p class="mt-1.5 text-xs text-muted">Stored in your browser's localStorage only. Sent directly to Google via x-goog-api-key.</p>
+            </div>
+
+            <div>
+                <label for="smart-model" class="text-xs font-semibold text-fg">Gemini model</label>
+                <input id="smart-model" type="text" list="smart-model-options" value="@_model" @oninput="OnModelInput"
+                       spellcheck="false" disabled="@_testing"
+                       placeholder="@SmartSettingsService.DefaultModel"
+                       class="mt-1.5 h-10 w-full rounded-full border border-line bg-raised px-4 text-sm text-fg placeholder:text-muted outline-none focus:border-accent" />
+                <datalist id="smart-model-options">
+                    @foreach (var opt in SmartSettingsService.SuggestedModels)
+                    {
+                        <option value="@opt"></option>
+                    }
+                </datalist>
+                <p class="mt-1.5 text-xs text-muted">Default: <code class="text-fg">@SmartSettingsService.DefaultModel</code> (also supports @string.Join(", ", SmartSettingsService.SuggestedModels.Skip(1))).</p>
+            </div>
+
+            @if (_statusText is not null)
+            {
+                <div role="status" class="rounded-xl border px-3.5 py-2.5 text-xs @(_statusOk ? "border-accent/40 bg-accent/10 text-fg" : "border-danger/50 bg-danger/10 text-danger")">
+                    @_statusText
+                </div>
+            }
+
+            <div class="rounded-xl border border-line bg-raised p-3 text-xs leading-relaxed text-muted">
+                <span class="font-semibold text-fg">Privacy note:</span> When Smart mode is active, story and comment text is sent directly to Google using your own key. Data sent on Google's free tier may be used by Google to improve its products.
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" class="@Ui.RetryBtn h-9 px-3.5 text-xs" disabled="@(_testing || string.IsNullOrWhiteSpace(_apiKey))" @onclick="TestKeyAsync">
+                        @(_testing ? "Testing…" : "Test key")
+                    </button>
+                    @if (SmartSettings.HasKey)
+                    {
+                        <button type="button" class="h-9 rounded-full border border-line px-3.5 text-xs font-medium text-danger hover:bg-raised disabled:opacity-40"
+                                disabled="@_testing" @onclick="RemoveKeyAsync">
+                            Remove key
+                        </button>
+                    }
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" class="@Ui.GhostBtn h-9 px-4" disabled="@_testing" @onclick="OnClose">Cancel</button>
+                    <button type="submit" class="@Ui.PrimaryBtn h-9 px-5" disabled="@_testing">Save</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</Modal>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _apiKey = string.Empty;
+    private string _model = SmartSettingsService.DefaultModel;
+    private bool _testing;
+    private string? _statusText;
+    private bool _statusOk;
+
+    protected override void OnInitialized()
+    {
+        _apiKey = SmartSettings.ApiKey ?? string.Empty;
+        _model = SmartSettings.Model;
+    }
+
+    private void OnKeyInput(ChangeEventArgs e)
+    {
+        _apiKey = e.Value?.ToString() ?? string.Empty;
+        _statusText = null;
+    }
+
+    private void OnModelInput(ChangeEventArgs e)
+    {
+        _model = e.Value?.ToString() ?? SmartSettingsService.DefaultModel;
+        _statusText = null;
+    }
+
+    private async Task TestKeyAsync()
+    {
+        _testing = true;
+        _statusText = null;
+        var result = await Gemini.TestKeyAsync(_apiKey, _model);
+        _statusOk = result.Ok;
+        _statusText = result.Message;
+        _testing = false;
+    }
+
+    private async Task RemoveKeyAsync()
+    {
+        _apiKey = string.Empty;
+        _statusText = null;
+        await SmartSettings.RemoveKeyAsync();
+        HostDigest.ClearCache();
+        Toasts.Show("Smart mode key removed.");
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!SmartSettingsService.IsValidModelSlug(_model))
+        {
+            _statusOk = false;
+            _statusText = "Enter a valid Gemini model ID.";
+            return;
+        }
+
+        var prevKey = SmartSettings.ApiKey ?? string.Empty;
+        var prevModel = SmartSettings.Model;
+        var cleanKey = _apiKey.Trim();
+        var cleanModel = SmartSettingsService.NormalizeModel(_model);
+
+        await SmartSettings.SaveAsync(cleanKey, cleanModel);
+        if (!string.Equals(prevKey, cleanKey, StringComparison.Ordinal) ||
+            !string.Equals(prevModel, cleanModel, StringComparison.Ordinal))
+        {
+            HostDigest.ClearCache();
+        }
+
+        Toasts.Show(SmartSettings.HasKey ? $"Smart mode saved ({cleanModel})." : "Smart mode is off.");
+        await OnClose.InvokeAsync();
+    }
+}
