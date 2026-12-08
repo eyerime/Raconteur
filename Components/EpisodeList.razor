@@ -1,11 +1,18 @@
 <aside class="@(Visible ? "flex" : "hidden") min-h-0 w-full shrink-0 flex-col bg-surface md:flex md:w-[360px] md:border-r md:border-line">
     <FilterTabs Value="Filter" ValueChanged="OnFilterChanged" />
     <div class="px-4 pb-3">
-        <label class="relative block">
+        <div class="relative">
             <span class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted"><Icon Size="14" D="@IconPaths.Search" /></span>
             <input value="@_query" @oninput="e => _query = e.Value?.ToString() ?? string.Empty" aria-label="Search episodes" placeholder="Search episodes"
-                   class="h-9 w-full rounded-full border border-line bg-raised pr-4 pl-9 text-sm text-fg placeholder:text-muted outline-none focus:border-muted" />
-        </label>
+                   class="h-9 w-full rounded-full border border-line bg-raised pr-9 pl-9 text-sm text-fg placeholder:text-muted outline-none transition-colors focus:border-accent" />
+            @if (_query.Length > 0)
+            {
+                <button type="button" @onclick="ClearSearch" aria-label="Clear search"
+                        class="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted transition-colors hover:bg-line hover:text-fg">
+                    <Icon Size="12" D="@IconPaths.Close" />
+                </button>
+            }
+        </div>
     </div>
     <div class="flex-1 space-y-1 overflow-y-auto px-2 pb-4" aria-busy="@(Status == LoadStatus.Loading ? "true" : "false")">
         @if (Status == LoadStatus.Loading)

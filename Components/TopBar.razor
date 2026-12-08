@@ -1,22 +1,22 @@
 <header class="border-b border-line bg-surface px-4 pt-4 pb-3 md:px-6">
     <div class="flex items-center justify-between gap-2 md:gap-4">
         <div class="flex shrink-0 items-center gap-2 text-fg">
-            <img src="logo.png" alt="" width="32" height="32" class="h-8 w-8 rounded-full" />
+            <img src="logo.png" alt="" width="32" height="32" class="h-8 w-8 rounded-full transition-transform duration-200 hover:scale-105" />
             <span class="text-lg font-bold tracking-tight text-fg">Raconteur</span>
         </div>
         <ImportField OnOpen="OnImport" />
         <div class="flex shrink-0 items-center gap-2">
             <button type="button" @onclick="OnOpenSmart" aria-label="Smart mode settings"
-                    class="inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors md:h-10 md:px-4 md:text-sm @(SmartActive ? "border-accent/40 bg-accent/15 text-accent hover:bg-accent/20" : "border-line bg-raised text-muted hover:bg-line hover:text-fg")">
+                    class="inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-all duration-150 active:scale-95 md:h-10 md:px-4 md:text-sm @(SmartActive ? "border-accent/40 bg-accent/15 text-accent hover:bg-accent/20" : "border-line bg-raised text-muted hover:bg-line hover:text-fg")">
                 <Icon Size="14" D="@IconPaths.Sparkles" />
                 <span>Smart</span>
                 @if (SmartActive)
                 {
-                    <span class="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true"></span>
+                    <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true"></span>
                 }
             </button>
             <button type="button" @onclick='() => OnImport.InvokeAsync("")'
-                    class="h-9 rounded-full bg-accent px-3.5 text-sm font-semibold text-white hover:bg-accent-hover md:hidden">+ Import</button>
+                    class="h-9 rounded-full bg-accent px-3.5 text-sm font-semibold text-white transition-all duration-150 hover:bg-accent-hover active:scale-95 md:hidden">+ Import</button>
         </div>
     </div>
     <ChannelSwitcher Channels="Channels" ActiveId="@ActiveId" OnSelect="OnSelect" OnRemove="OnRemove" />

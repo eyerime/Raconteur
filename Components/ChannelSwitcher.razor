@@ -3,13 +3,13 @@
     {
         var c = channel;
         var active = c.Id == ActiveId;
-        <span class="inline-flex h-8 shrink-0 items-center rounded-full text-sm font-medium transition-colors @(active ? "bg-accent text-white" : "bg-raised text-muted hover:bg-line hover:text-fg")">
+        <span class="inline-flex h-8 shrink-0 items-center rounded-full text-sm font-medium transition-all duration-150 @(active ? "bg-accent text-white shadow-sm shadow-accent/25" : "bg-raised text-muted hover:bg-line hover:text-fg")">
             <button type="button" @onclick="() => OnSelect.InvokeAsync(c.Id)" aria-current="@(active ? "true" : null)"
                     class="h-full rounded-full pl-4 @(c.IsDefault ? "pr-4" : "pr-2")">@c.Name</button>
             @if (!c.IsDefault)
             {
                 <button type="button" @onclick="() => OnRemove.InvokeAsync(c)" aria-label="Remove @c.Name"
-                        class="mr-1.5 flex h-5 w-5 items-center justify-center rounded-full opacity-70 hover:opacity-100">
+                        class="mr-1.5 flex h-5 w-5 items-center justify-center rounded-full opacity-70 transition-opacity hover:opacity-100">
                     <Icon Size="12" D="@IconPaths.Close" />
                 </button>
             }

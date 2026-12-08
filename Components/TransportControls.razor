@@ -4,7 +4,7 @@
     <button type="button" class="@SkipBtn" @onclick="Player.Previous" aria-label="Previous segment"><Icon Size="18" D="@IconPaths.Prev" /></button>
     <button type="button" class="@SkipBtn" @onclick="() => Player.Seek(-15)" aria-label="Back 15 seconds"><Icon D="@IconPaths.Back15" /><span class="absolute text-[8px] font-bold">15</span></button>
     <button type="button" @onclick="Player.Toggle" aria-label="@(Player.IsPlaying ? "Pause" : "Play")"
-            class="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-white hover:bg-accent-hover">
+            class="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-white shadow-md shadow-accent/25 transition-all duration-150 hover:scale-105 hover:bg-accent-hover active:scale-95">
         <PlayIcon Size="22" />
     </button>
     <button type="button" class="@SkipBtn" @onclick="() => Player.Seek(15)" aria-label="Forward 15 seconds"><Icon D="@IconPaths.Fwd15" /><span class="absolute text-[8px] font-bold">15</span></button>
@@ -12,5 +12,5 @@
 </div>
 
 @code {
-    private const string SkipBtn = "relative flex h-10 w-10 items-center justify-center rounded-full text-fg hover:bg-line";
+    private const string SkipBtn = "relative flex h-10 w-10 items-center justify-center rounded-full text-fg transition-all duration-150 hover:bg-line active:scale-95";
 }

@@ -1,7 +1,7 @@
 <form class="hidden flex-1 gap-3 md:flex" @onsubmit="Submit" @onsubmit:preventDefault>
     <input value="@_url" @oninput="e => _url = e.Value?.ToString() ?? string.Empty" aria-label="RSS feed URL" placeholder="Paste an RSS feed URL…"
-           class="h-10 flex-1 rounded-full border border-line bg-raised px-5 text-sm text-fg placeholder:text-muted outline-none focus:border-accent" />
-    <button type="submit" class="h-10 shrink-0 rounded-full bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-hover">+ Import Feed</button>
+           class="h-10 flex-1 rounded-full border border-line bg-raised px-5 text-sm text-fg placeholder:text-muted outline-none transition-colors focus:border-accent" />
+    <button type="submit" class="h-10 shrink-0 rounded-full bg-accent px-5 text-sm font-semibold text-white transition-all duration-150 hover:bg-accent-hover active:scale-95">+ Import Feed</button>
 </form>
 
 @code {

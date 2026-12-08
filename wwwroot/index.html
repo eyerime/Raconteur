@@ -12,8 +12,22 @@
 </head>
 <body class="bg-canvas">
     <div id="app">
-        <div style="display:flex;height:100dvh;align-items:center;justify-content:center;background:#0B1416;color:#8BA2AD;font-family:system-ui,sans-serif">
-            Loading Raconteur…
+        <div class="splash-shell" role="status" aria-label="Loading Raconteur">
+            <div class="splash-mark" aria-hidden="true">
+                <span class="splash-ring"></span>
+                <span class="splash-ring splash-ring-delay"></span>
+                <img src="logo.png" alt="" width="56" height="56" class="splash-logo" />
+            </div>
+            <div class="splash-eq" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div>
+                <p style="margin:0;font-size:1.125rem;font-weight:700;letter-spacing:-0.015em;color:#F2F4F5">Raconteur</p>
+                <p style="margin:0.25rem 0 0;font-size:0.8125rem;color:#8BA2AD">Tuning your stories…</p>
+            </div>
+            <div class="splash-bar" aria-hidden="true">
+                <div class="splash-bar-fill"></div>
+            </div>
         </div>
     </div>
 

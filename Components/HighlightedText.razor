@@ -2,7 +2,7 @@
 {
     var cls = Paused
         ? "rounded-sm bg-accent/15 px-0.5 text-fg ring-1 ring-accent/25 transition-colors"
-        : "rounded-sm bg-accent/25 px-0.5 text-fg ring-1 ring-accent/45 transition-colors";
+        : "narrated-mark rounded-sm bg-accent/25 px-0.5 text-fg ring-1 ring-accent/45 transition-colors";
     @Text[..r.Start]<mark id="@MarkId" class="@cls">@Text[r.Start..r.End]</mark>@Text[r.End..]
 }
 else

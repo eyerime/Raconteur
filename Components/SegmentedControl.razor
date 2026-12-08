@@ -1,12 +1,12 @@
 @typeparam T
 
-<div role="group" aria-label="@Label" class="flex gap-1.5">
+<div role="group" aria-label="@Label" class="flex flex-wrap gap-1.5">
     @foreach (var option in Options)
     {
         var opt = option;
         var selected = EqualityComparer<T>.Default.Equals(opt.Value, Value);
         <button type="button" @onclick="() => Select(opt.Value)" aria-pressed="@(selected ? "true" : "false")"
-                class="h-8 rounded-full px-3.5 text-xs font-medium @(selected ? "bg-line text-fg" : "bg-raised text-muted hover:bg-line")">@opt.Label</button>
+                class="h-8 rounded-full px-3.5 text-xs font-medium transition-all duration-150 active:scale-95 @(selected ? "bg-line text-fg" : "bg-raised text-muted hover:bg-line hover:text-fg")">@opt.Label</button>
     }
 </div>
 

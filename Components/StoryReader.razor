@@ -2,7 +2,7 @@
 
 <main class="@(Visible ? "block" : "hidden") min-w-0 flex-1 overflow-y-auto bg-canvas md:block">
     <div class="sticky top-0 z-10 border-b border-line bg-surface px-2 py-2 md:hidden">
-        <button type="button" @onclick="OnBack" class="flex h-9 items-center gap-1 rounded-full px-3 text-sm font-medium text-muted hover:bg-raised hover:text-fg">
+        <button type="button" @onclick="OnBack" class="flex h-9 items-center gap-1 rounded-full px-3 text-sm font-medium text-muted transition-colors hover:bg-raised hover:text-fg">
             <Icon Size="18" D="@IconPaths.ChevronLeft" /> Episodes
         </button>
     </div>
@@ -25,14 +25,18 @@
             ? null
             : NarrationText.Clip(ActiveDigestRange, digestNarration.OpStatusStart, digestNarration.OpStatusLength);
 
-        <article class="mx-auto max-w-[640px] px-5 py-8 md:px-8 md:py-10">
+        <article class="anim-fade-in mx-auto max-w-[640px] px-5 py-8 md:px-8 md:py-10">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <span class="rounded-full bg-line px-3 py-1 text-xs font-semibold text-fg">@ChannelName</span>
                 <div class="flex items-center gap-2">
                     <button type="button" class="@BtnClass" disabled="@(FontSize <= 14)" @onclick="() => OnFontSizeChange.InvokeAsync(FontSize - 2)" aria-label="Decrease font size"><span class="text-xs">A</span></button>
                     <span class="w-10 text-center text-xs text-muted">@(FontSize)px</span>
                     <button type="button" class="@BtnClass" disabled="@(FontSize >= 28)" @onclick="() => OnFontSizeChange.InvokeAsync(FontSize + 2)" aria-label="Increase font size"><span class="text-base">A</span></button>
-                    <button type="button" class="@BtnClass" aria-pressed="@(Ep.IsSaved ? "true" : "false")" @onclick="OnToggleSave">@(Ep.IsSaved ? "Saved" : "Save")</button>
+                    <button type="button"
+                            class="flex h-9 min-w-9 items-center justify-center rounded-full px-3 text-sm font-semibold transition-all duration-150 active:scale-95 @(Ep.IsSaved ? "bg-accent/15 text-accent ring-1 ring-accent/30 hover:bg-accent/25" : "bg-raised text-muted hover:bg-line hover:text-fg")"
+                            aria-pressed="@(Ep.IsSaved ? "true" : "false")" @onclick="OnToggleSave">
+                        @(Ep.IsSaved ? "Saved" : "Save")
+                    </button>
                 </div>
             </div>
 
@@ -63,10 +67,13 @@
                     <HighlightedText Text="@Ep.Title" Range="@titleRange" Paused="@ActivePaused" MarkId="@(titleRange is null ? null : "narrated-story-mark")" />
                 </h1>
                 <p class="mt-4 text-sm text-muted">@Ep.Author · @Ep.Published · @Ep.Minutes min listen</p>
-                <a href="@Href" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex max-w-full items-center gap-1.5 text-sm text-muted hover:text-fg">
-                    <span class="shrink-0"><Icon Size="14" D="@IconPaths.External" /></span>
-                    <span class="min-w-0 truncate">@Ep.Link</span>
-                </a>
+                @if (!string.IsNullOrWhiteSpace(Ep.Link))
+                {
+                    <a href="@Href" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex max-w-full items-center gap-1.5 text-sm text-muted transition-colors hover:text-fg">
+                        <span class="shrink-0"><Icon Size="14" D="@IconPaths.External" /></span>
+                        <span class="min-w-0 truncate">@Ep.Link</span>
+                    </a>
+                }
                 <hr class="my-8 border-line" />
                 <div class="space-y-6 text-body" style="font-size:@(FontSize)px;line-height:1.6">
                     @for (var i = 0; i < Ep.Paragraphs.Count; i++)
@@ -83,7 +90,7 @@
 
                 @if (Digest is not null)
                 {
-                    <section class="mt-10 space-y-4 rounded-xl border border-line bg-surface p-5" aria-label="Comments and OP update">
+                    <section class="anim-fade-up mt-10 space-y-4 rounded-xl border border-line bg-surface p-5" aria-label="Comments and OP update">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <h2 class="text-sm font-bold text-fg">After the story</h2>
                             <span class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold @(Digest.IsAiGenerated ? "bg-accent/15 text-accent" : "bg-raised text-muted")">
@@ -112,7 +119,7 @@
 </main>
 
 @code {
-    private const string BtnClass = "flex h-9 min-w-9 items-center justify-center rounded-full bg-raised px-3 text-sm font-semibold text-muted hover:bg-line hover:text-fg disabled:opacity-40";
+    private const string BtnClass = "flex h-9 min-w-9 items-center justify-center rounded-full bg-raised px-3 text-sm font-semibold text-muted transition-all duration-150 hover:bg-line hover:text-fg active:scale-95 disabled:opacity-40 disabled:active:scale-100";
     private (int Start, int End)? _lastScrolledRange;
 
     [Parameter] public bool Visible { get; set; }

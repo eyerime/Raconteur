@@ -1,4 +1,4 @@
-<div class="flex flex-col border border-line bg-surface shadow-2xl shadow-black/50 @Class">
+<div class="anim-pop-up flex flex-col border border-line bg-surface shadow-2xl shadow-black/50 @Class">
     <div class="flex items-center justify-between border-b border-line px-4 py-3">
         <h2 class="text-sm font-bold text-fg">Queue <span class="font-normal text-muted">· @Queue.Count @(Queue.Count == 1 ? "segment" : "segments")</span></h2>
         <button type="button" @onclick="OnClose" aria-label="Close queue" class="@IconBtn"><Icon Size="14" D="@IconPaths.Close" /></button>
@@ -20,7 +20,7 @@
                 _ => s.Author
             };
             var sub = s.Kind == SegmentKind.Story ? "Story" : s.Text;
-            <li class="flex items-center gap-2 rounded-lg border-l-2 py-2 pr-2 pl-3 @(current ? "border-l-accent bg-raised" : "border-l-transparent hover:bg-raised")">
+            <li class="flex items-center gap-2 rounded-lg border-l-2 py-2 pr-2 pl-3 transition-colors @(current ? "border-l-accent bg-raised" : "border-l-transparent hover:bg-raised")">
                 <button type="button" @onclick="() => OnGoTo.InvokeAsync(index)" class="min-w-0 flex-1 text-left">
                     <p class="truncate text-sm font-medium @(current ? "text-fg" : "text-body")">@title</p>
                     <p class="truncate text-xs text-muted">@sub · @Format.Clock(s.Seconds)</p>
@@ -34,7 +34,7 @@
 </div>
 
 @code {
-    private const string IconBtn = "flex h-7 w-7 items-center justify-center rounded-full text-muted hover:bg-line hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent";
+    private const string IconBtn = "flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors hover:bg-line hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent";
 
     [Parameter, EditorRequired] public IReadOnlyList<Segment> Queue { get; set; } = Array.Empty<Segment>();
     [Parameter] public int CurrentIndex { get; set; }

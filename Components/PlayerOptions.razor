@@ -3,9 +3,9 @@
 @inject INarratorService Narrator
 
 <button type="button" @onclick="CycleSpeedAsync" aria-label="Playback speed"
-        class="h-8 min-w-12 shrink-0 rounded-full border border-line bg-raised px-2.5 text-sm font-semibold text-muted hover:bg-line hover:text-fg lg:min-w-14 lg:px-3">@Settings.Current.PlaybackSpeed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)x</button>
+        class="h-8 min-w-12 shrink-0 rounded-full border border-line bg-raised px-2.5 text-sm font-semibold text-muted transition-all duration-150 hover:bg-line hover:text-fg active:scale-95 lg:min-w-14 lg:px-3">@Settings.Current.PlaybackSpeed.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)x</button>
 <select aria-label="Voice" @onchange="OnVoiceChangedAsync" disabled="@(_voices.Count == 0)"
-        class="h-8 max-w-28 rounded-full border border-line bg-raised px-2.5 text-sm text-muted outline-none focus:border-accent disabled:opacity-60 lg:max-w-40 lg:px-3">
+        class="h-8 max-w-28 rounded-full border border-line bg-raised px-2.5 text-sm text-muted outline-none transition-colors hover:border-muted focus:border-accent disabled:opacity-60 lg:max-w-40 lg:px-3">
     <option value="">@(_loaded && _voices.Count == 0 ? "No voices found" : "Default voice")</option>
     @foreach (var v in _voices)
     {

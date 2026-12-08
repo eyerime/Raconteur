@@ -1,6 +1,6 @@
 <div tabindex="-1" class="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6" role="dialog" aria-modal="true" aria-label="@Label" @onkeydown="OnKeyDown">
-    <div class="absolute inset-0 bg-canvas/80 backdrop-blur-[2px]" @onclick="OnClose"></div>
-    <div class="relative w-full @(Wide ? "md:max-w-lg" : "md:max-w-md")">
+    <div class="anim-fade-in absolute inset-0 bg-canvas/80 backdrop-blur-[2px]" @onclick="OnClose"></div>
+    <div class="anim-modal-in relative w-full @(Wide ? "md:max-w-lg" : "md:max-w-md")">
         @ChildContent
     </div>
 </div>

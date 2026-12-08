@@ -23,6 +23,11 @@
     background-color: var(--color-canvas);
     color: var(--color-fg);
   }
+  button:not(:disabled),
+  select:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
 }
 
 /* Skeleton shimmer from the Figma export */
@@ -35,6 +40,180 @@
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
+
+/* Animated website splash screen (pre-WASM boot) */
+.splash-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  background: radial-gradient(circle at 50% 42%, rgba(255, 69, 0, 0.09), transparent 56%), #0B1416;
+  color: #F2F4F5;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  padding: 1.5rem;
+  text-align: center;
+}
+.splash-mark {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 76px;
+  height: 76px;
+}
+.splash-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(255, 69, 0, 0.35);
+  animation: splash-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.splash-ring-delay {
+  animation-delay: 0.7s;
+}
+.splash-logo {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  animation: splash-float 2.8s ease-in-out infinite;
+}
+.splash-eq {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  height: 18px;
+}
+.splash-eq span {
+  width: 3px;
+  border-radius: 9999px;
+  background: #FF4500;
+  animation: eq-bounce 1s ease-in-out infinite;
+}
+.splash-eq span:nth-child(1) { height: 7px; animation-delay: 0ms; }
+.splash-eq span:nth-child(2) { height: 16px; animation-delay: 140ms; }
+.splash-eq span:nth-child(3) { height: 11px; animation-delay: 280ms; }
+.splash-eq span:nth-child(4) { height: 18px; animation-delay: 420ms; }
+.splash-eq span:nth-child(5) { height: 9px; animation-delay: 560ms; }
+.splash-bar {
+  width: 144px;
+  height: 3px;
+  border-radius: 9999px;
+  background: #1A282D;
+  overflow: hidden;
+}
+.splash-bar-fill {
+  width: 45%;
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, #FF4500, transparent);
+  animation: splash-slide 1.35s ease-in-out infinite;
+}
+
+@keyframes splash-pulse {
+  0% { transform: scale(0.85); opacity: 0.75; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+@keyframes splash-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes splash-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(240%); }
+}
+
+/* Live mini audio equalizer for active playing indicator */
+.eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+.eq-bars span {
+  width: 2px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: eq-bounce 0.9s ease-in-out infinite;
+}
+.eq-bars span:nth-child(1) { height: 5px; animation-delay: 0ms; }
+.eq-bars span:nth-child(2) { height: 11px; animation-delay: 180ms; }
+.eq-bars span:nth-child(3) { height: 7px; animation-delay: 360ms; }
+
+@keyframes eq-bounce {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.75; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+/* Micro-animations for modals, popovers, toasts, cards, and active speech highlight */
+.anim-fade-in {
+  animation: fade-in 160ms ease-out both;
+}
+.anim-fade-up {
+  animation: fade-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.anim-modal-in {
+  animation: modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.anim-pop-up {
+  animation: pop-up 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.anim-toast-in {
+  animation: toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.anim-slide-up {
+  animation: slide-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.narrated-mark {
+  animation: mark-pop 200ms ease-out both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes pop-up {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 12px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes mark-pop {
+  from { background-color: rgba(255, 69, 0, 0.42); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; background: #1a282d; }
+  .splash-ring,
+  .splash-logo,
+  .splash-eq span,
+  .splash-bar-fill,
+  .eq-bars span,
+  .anim-fade-in,
+  .anim-fade-up,
+  .anim-modal-in,
+  .anim-pop-up,
+  .anim-toast-in,
+  .anim-slide-up,
+  .narrated-mark {
+    animation: none !important;
+  }
 }
