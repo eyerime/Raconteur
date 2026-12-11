@@ -20,5 +20,16 @@ public sealed class MockEpisodeStateService(MockStore store) : IEpisodeStateServ
     }
 
     public Task<IReadOnlyList<Episode>> GetSavedAsync() =>
-        Task.FromResult<IReadOnlyList<Episode>>(store.Episodes.Where(e => e.IsSaved).ToList());
+        Task.FromResult<IReadOnlyList<Episode>>(store.Episodes.Where(e => e.IsSaved && !store.HiddenEpisodeIds.Contains(e.Id)).ToList());
+
+    public Task DeleteAsync(Episode episode)
+    {
+        episode.IsSaved = false;
+        store.HiddenEpisodeIds.Add(episode.Id);
+        store.Episodes.RemoveAll(e => e.Id == episode.Id);
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlySet<string>> GetHiddenIdsAsync() =>
+        Task.FromResult<IReadOnlySet<string>>(store.HiddenEpisodeIds);
 }

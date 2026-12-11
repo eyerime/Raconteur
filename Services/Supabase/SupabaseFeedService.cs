@@ -3,7 +3,7 @@ using Raconteur.Models;
 
 namespace Raconteur.Services.Supabase;
 
-public sealed class SupabaseFeedService(SupabaseClient client, IChannelService channels) : IFeedService
+public sealed class SupabaseFeedService(SupabaseClient client, IChannelService channels, IEpisodeStateService episodeStates) : IFeedService
 {
     private readonly ConcurrentDictionary<string, Episode> _episodeCache = new();
     private readonly ConcurrentDictionary<string, string> _linkCache = new();
@@ -30,10 +30,16 @@ public sealed class SupabaseFeedService(SupabaseClient client, IChannelService c
                 "feed-proxy",
                 new EpisodesRequest("episodes", channelId, channelUrl));
 
-            var states = await LoadStatesSafeAsync();
+            var statesTask = LoadStatesSafeAsync();
+            var hiddenTask = episodeStates.GetHiddenIdsAsync();
+            await Task.WhenAll(statesTask, hiddenTask);
+            var states = statesTask.Result;
+            var hidden = hiddenTask.Result;
+
             var list = new List<Episode>(response.Episodes.Count);
             foreach (var dto in response.Episodes)
             {
+                if (hidden.Contains(dto.Id)) continue;
                 states.TryGetValue(dto.Id, out var state);
                 var ep = new Episode
                 {

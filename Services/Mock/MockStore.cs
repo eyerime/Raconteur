@@ -20,6 +20,8 @@ public sealed class MockStore
     /// <summary>Keys of demo failures that already happened once (e.g. "feed:aita"), so Retry succeeds.</summary>
     public HashSet<string> FailedOnce { get; } = new();
 
+    public HashSet<string> HiddenEpisodeIds { get; } = new(StringComparer.Ordinal);
+
     public IReadOnlyList<Comment> CommentsFor(string episodeId) => episodeId switch
     {
         "e1" => LighthouseComments(),

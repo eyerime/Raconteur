@@ -37,6 +37,13 @@
                             aria-pressed="@(Ep.IsSaved ? "true" : "false")" @onclick="OnToggleSave">
                         @(Ep.IsSaved ? "Saved" : "Save")
                     </button>
+                    @if (OnDelete.HasDelegate)
+                    {
+                        <button type="button" @onclick="OnDelete" aria-label="Delete post" title="Delete post"
+                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-raised text-muted transition-all duration-150 hover:bg-line hover:text-danger active:scale-95">
+                            <Icon Size="14" D="@IconPaths.Trash" />
+                        </button>
+                    }
                 </div>
             </div>
 
@@ -134,6 +141,7 @@
     [Parameter] public EventCallback OnBack { get; set; }
     [Parameter] public EventCallback<int> OnFontSizeChange { get; set; }
     [Parameter] public EventCallback OnToggleSave { get; set; }
+    [Parameter] public EventCallback OnDelete { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     private string Href => Ep is null ? "#" : Ep.Link.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? Ep.Link : $"https://{Ep.Link}";

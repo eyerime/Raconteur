@@ -13,7 +13,7 @@ public sealed class MockFeedService(MockStore store) : IFeedService
         if (channelId == "aita" && store.FailedOnce.Add("feed:aita"))
             throw new FeedException("This feed failed to load.");
 
-        return store.Episodes.Where(e => e.ChannelId == channelId).ToList();
+        return store.Episodes.Where(e => e.ChannelId == channelId && !store.HiddenEpisodeIds.Contains(e.Id)).ToList();
     }
 
     public async Task<Episode> GetStoryAsync(string episodeId)

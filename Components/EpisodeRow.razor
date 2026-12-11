@@ -1,4 +1,4 @@
-<div class="flex items-center gap-3 rounded-xl border p-3 transition-colors duration-150 @(Selected ? "border-transparent border-l-2 border-l-accent bg-raised" : "border-transparent hover:bg-raised")">
+<div class="flex items-center gap-2 rounded-xl border p-3 transition-colors duration-150 @(Selected ? "border-transparent border-l-2 border-l-accent bg-raised" : "border-transparent hover:bg-raised")">
     <button type="button" @onclick="OnSelect" aria-current="@(Selected ? "true" : null)"
             class="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
         @if (Playing)
@@ -14,6 +14,13 @@
             <p class="mt-1 truncate text-xs text-muted">@(!string.IsNullOrEmpty(ChannelLabel) ? $"{ChannelLabel} · " : "")@Ep.Author · @Ep.Minutes min · @Ep.Published</p>
         </div>
     </button>
+    @if (OnDelete.HasDelegate)
+    {
+        <button type="button" @onclick="OnDelete" aria-label="Delete post @Ep.Title" title="Delete post"
+                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition-all duration-150 hover:bg-line hover:text-danger active:scale-95">
+            <Icon Size="14" D="@IconPaths.Trash" />
+        </button>
+    }
     <button type="button" @onclick="OnPlay" aria-label="@(Playing ? $"Pause {Ep.Title}" : $"Play {Ep.Title}")"
             class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-all duration-150 active:scale-95 @(Playing ? "bg-accent text-white shadow-sm shadow-accent/30 hover:bg-accent-hover" : "bg-raised text-accent hover:bg-line")">
         <Icon Size="18" Fill="currentColor" D="@(Playing ? IconPaths.Pause : IconPaths.Play)" />
@@ -27,4 +34,5 @@
     [Parameter] public bool Playing { get; set; }
     [Parameter] public EventCallback OnSelect { get; set; }
     [Parameter] public EventCallback OnPlay { get; set; }
+    [Parameter] public EventCallback OnDelete { get; set; }
 }

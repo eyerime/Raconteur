@@ -1,9 +1,13 @@
+using System.Text.Json;
 using Raconteur.Models;
 
 namespace Raconteur.Services.Supabase;
 
-public sealed class SupabaseEpisodeStateService(SupabaseClient client) : IEpisodeStateService
+public sealed class SupabaseEpisodeStateService(SupabaseClient client, IDomInterop dom) : IEpisodeStateService
 {
+    private const string HiddenEpisodesStorageKey = "raconteur.hidden_episodes.v1";
+    private HashSet<string>? _hiddenIds;
+
     public Task SetSavedAsync(Episode episode, bool saved) =>
         client.RpcAsync("set_episode_saved", new
         {
@@ -21,22 +25,77 @@ public sealed class SupabaseEpisodeStateService(SupabaseClient client) : IEpisod
 
     public async Task<IReadOnlyList<Episode>> GetSavedAsync()
     {
+        var hidden = await GetHiddenSetAsync();
         var rows = await client.RestGetAsync<List<SavedEpisodeRow>>(
             "episode_states?is_saved=eq.true&select=episode_id,channel_id,title,author,link,minutes,is_listened,updated_at&order=updated_at.desc");
 
-        return rows.Select(r => new Episode
-        {
-            Id = r.EpisodeId,
-            ChannelId = !string.IsNullOrWhiteSpace(r.ChannelId) ? r.ChannelId : InferChannelId(r.EpisodeId),
-            Title = !string.IsNullOrWhiteSpace(r.Title) ? r.Title : "Saved story",
-            Author = !string.IsNullOrWhiteSpace(r.Author) ? r.Author : "Unknown author",
-            Published = FormatRelative(r.UpdatedAt),
-            Minutes = r.Minutes is > 0 ? r.Minutes.Value : 1,
-            IsSaved = true,
-            IsListened = r.IsListened,
-            Link = r.Link ?? string.Empty
-        }).ToList();
+        return rows
+            .Where(r => !hidden.Contains(r.EpisodeId))
+            .Select(r => new Episode
+            {
+                Id = r.EpisodeId,
+                ChannelId = !string.IsNullOrWhiteSpace(r.ChannelId) ? r.ChannelId : InferChannelId(r.EpisodeId),
+                Title = !string.IsNullOrWhiteSpace(r.Title) ? r.Title : "Saved story",
+                Author = !string.IsNullOrWhiteSpace(r.Author) ? r.Author : "Unknown author",
+                Published = FormatRelative(r.UpdatedAt),
+                Minutes = r.Minutes is > 0 ? r.Minutes.Value : 1,
+                IsSaved = true,
+                IsListened = r.IsListened,
+                Link = r.Link ?? string.Empty
+            })
+            .ToList();
     }
+
+    public async Task DeleteAsync(Episode episode)
+    {
+        var hidden = await GetHiddenSetAsync();
+        if (hidden.Add(episode.Id))
+            await SaveHiddenAsync(hidden);
+
+        if (episode.IsSaved)
+        {
+            try
+            {
+                await SetSavedAsync(episode, false);
+            }
+            catch
+            {
+                // Keep local post deletion even if unsave fails offline.
+            }
+        }
+    }
+
+    public async Task<IReadOnlySet<string>> GetHiddenIdsAsync() => await GetHiddenSetAsync();
+
+    private async Task<HashSet<string>> GetHiddenSetAsync()
+    {
+        if (_hiddenIds is not null) return _hiddenIds;
+        var raw = await dom.GetStorageAsync(HiddenEpisodesStorageKey);
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            try
+            {
+                var ids = JsonSerializer.Deserialize<List<string>>(raw);
+                if (ids is not null)
+                {
+                    foreach (var id in ids)
+                    {
+                        if (!string.IsNullOrWhiteSpace(id)) set.Add(id);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore corrupt localStorage entry.
+            }
+        }
+        _hiddenIds = set;
+        return set;
+    }
+
+    private Task SaveHiddenAsync(HashSet<string> hidden) =>
+        dom.SetStorageAsync(HiddenEpisodesStorageKey, JsonSerializer.Serialize(hidden.ToArray()));
 
     private static string InferChannelId(string episodeId)
     {

@@ -27,6 +27,7 @@ public partial class Home : IDisposable
     private string? _importUrl;
     private bool _smartOpen;
     private Channel? _removing;
+    private Episode? _deletingEpisode;
 
     [Inject] private IChannelService Channels { get; set; } = default!;
     [Inject] private IFeedService Feeds { get; set; } = default!;
@@ -437,6 +438,76 @@ public partial class Home : IDisposable
         catch (Exception)
         {
             Toasts.Show("Couldn't restore default feeds.");
+        }
+    }
+
+    // ---- delete post ----
+
+    private void AskDeleteEpisode(Episode episode) => _deletingEpisode = episode;
+
+    private void AskDeleteSelected()
+    {
+        if (_selected is not null) _deletingEpisode = _selected;
+    }
+
+    private void CancelDeleteEpisode() => _deletingEpisode = null;
+
+    private List<Episode> VisibleListForFilter() => _filter switch
+    {
+        EpisodeFilter.Saved => _savedEpisodes.ToList(),
+        EpisodeFilter.Unplayed => _episodes.Where(e => !e.IsListened).ToList(),
+        _ => _episodes.ToList()
+    };
+
+    private async Task ConfirmDeleteEpisode()
+    {
+        var episode = _deletingEpisode;
+        if (episode is null) return;
+        _deletingEpisode = null;
+        try
+        {
+            var playingThis = Player.Episode?.Id == episode.Id;
+            var selectingThis = _selected?.Id == episode.Id;
+
+            var before = VisibleListForFilter();
+            var idx = before.FindIndex(e => e.Id == episode.Id);
+
+            await EpisodeStates.DeleteAsync(episode);
+            _episodes = _episodes.Where(e => e.Id != episode.Id).ToList();
+            _savedEpisodes.RemoveAll(e => e.Id == episode.Id);
+
+            var after = VisibleListForFilter();
+            Episode? nextSelected = after.Count == 0
+                ? null
+                : after[Math.Clamp(idx >= 0 ? idx : 0, 0, after.Count - 1)];
+
+            if (playingThis)
+                Player.Clear();
+
+            if (selectingThis)
+            {
+                _selected = nextSelected;
+                if (nextSelected is not null)
+                {
+                    await LoadStoryAsync();
+                    if (playingThis && Player.Episode is null && _selected is not null)
+                        await Player.LoadAsync(_selected);
+                }
+                else
+                {
+                    _showReader = false;
+                }
+            }
+            else if (playingThis && _selected is not null)
+            {
+                await Player.LoadAsync(_selected);
+            }
+
+            Toasts.Show("Deleted post");
+        }
+        catch (Exception)
+        {
+            Toasts.Show("Couldn't delete this post. Try again.");
         }
     }
 }

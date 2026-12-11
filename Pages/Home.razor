@@ -19,14 +19,14 @@
                      ChannelNameOf="NameOf"
                      SelectedId="@_selected?.Id"
                      PlayingId="@Player.Episode?.Id" Playing="Player.IsPlaying"
-                     OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnRetry="RetryCurrentListAsync"
+                     OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnDeleteEpisode="AskDeleteEpisode" OnRetry="RetryCurrentListAsync"
                      OnDeleteFeed="AskRemoveActive" OnImportFeed='() => OpenImport("")' OnRestoreDefaults="RestoreDefaultsAsync" />
 
         <StoryReader Visible="_showReader" Loading="_storyLoading" Ep="_selected" ChannelName="@NameOf(_selected?.ChannelId)"
                      FontSize="Settings.Current.FontSize" Digest="ActiveDigest"
                      ActiveRange="@ActiveStoryRange" ActiveDigestRange="@ActiveDigestRange"
                      ActivePaused="@(!Player.IsPlaying)"
-                     OnFontSizeChange="SetFontSize" OnToggleSave="ToggleSave" OnBack="BackToList">
+                     OnFontSizeChange="SetFontSize" OnToggleSave="ToggleSave" OnDelete="AskDeleteSelected" OnBack="BackToList">
             @if (_selected is not null)
             {
                 <CommentList @key="_selected.Id" EpisodeId="@_selected.Id" Mode="Settings.Current.Mode" ModeChanged="SetMode"
@@ -53,4 +53,11 @@
     <ConfirmDialog Title="@($"Delete {_removing.Name}?")"
                    Body="This removes the feed from your list. Saved stories remain in your Saved tab, and you can add it again at any time."
                    ConfirmLabel="Delete feed" OnConfirm="ConfirmRemove" OnCancel="CancelRemove" />
+}
+
+@if (_deletingEpisode is not null)
+{
+    <ConfirmDialog Title="Delete post?"
+                   Body="@($"“{_deletingEpisode.Title}” will be removed from this feed and from Saved if saved.")"
+                   ConfirmLabel="Delete post" OnConfirm="ConfirmDeleteEpisode" OnCancel="CancelDeleteEpisode" />
 }

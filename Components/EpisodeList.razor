@@ -72,7 +72,7 @@
                 var ep = item;
                 var channelLabel = Filter == EpisodeFilter.Saved ? ChannelNameOf?.Invoke(ep.ChannelId) : null;
                 <EpisodeRow @key="ep.Id" Ep="ep" ChannelLabel="@channelLabel" Selected="@(ep.Id == SelectedId)" Playing="@(Playing && ep.Id == PlayingId)"
-                            OnSelect="() => OnSelect.InvokeAsync(ep)" OnPlay="() => OnPlay.InvokeAsync(ep)" />
+                            OnSelect="() => OnSelect.InvokeAsync(ep)" OnPlay="() => OnPlay.InvokeAsync(ep)" OnDelete="() => OnDeleteEpisode.InvokeAsync(ep)" />
             }
         }
     </div>
@@ -94,6 +94,7 @@
     [Parameter] public bool Playing { get; set; }
     [Parameter] public EventCallback<Episode> OnSelect { get; set; }
     [Parameter] public EventCallback<Episode> OnPlay { get; set; }
+    [Parameter] public EventCallback<Episode> OnDeleteEpisode { get; set; }
     [Parameter] public EventCallback OnRetry { get; set; }
     [Parameter] public EventCallback OnDeleteFeed { get; set; }
     [Parameter] public EventCallback OnImportFeed { get; set; }
