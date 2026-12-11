@@ -77,6 +77,20 @@ public sealed class PlayerQueueService : IPlayerService, IDisposable
         Changed?.Invoke();
     }
 
+    public void Clear()
+    {
+        StopSpeech();
+        Episode = null;
+        _queue = new();
+        SegmentIndex = 0;
+        _progress = 0;
+        ActiveRange = null;
+        Started = false;
+        HasError = false;
+        ErrorMessage = null;
+        Changed?.Invoke();
+    }
+
     public async Task PlayEpisodeAsync(Episode episode)
     {
         await SetEpisodeAsync(episode);

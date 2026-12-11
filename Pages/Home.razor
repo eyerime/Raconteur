@@ -11,13 +11,16 @@
     </div>
 
     <div class="flex min-h-0 flex-1">
-        <EpisodeList Visible="!_showReader" Filter="_filter" FilterChanged="OnFilterChanged"
+        <EpisodeList Visible="!_showReader" NoChannels="@(_channelsLoaded && _channels.Count == 0)"
+                     ActiveChannelName="@_activeChannelName"
+                     Filter="_filter" FilterChanged="OnFilterChanged"
                      Status="@(_filter == EpisodeFilter.Saved ? _savedStatus : _feedStatus)"
                      Items="@(_filter == EpisodeFilter.Saved ? _savedEpisodes : _episodes)"
                      ChannelNameOf="NameOf"
                      SelectedId="@_selected?.Id"
                      PlayingId="@Player.Episode?.Id" Playing="Player.IsPlaying"
-                     OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnRetry="RetryCurrentListAsync" />
+                     OnSelect="SelectEpisode" OnPlay="PlayEpisode" OnRetry="RetryCurrentListAsync"
+                     OnDeleteFeed="AskRemoveActive" OnImportFeed='() => OpenImport("")' OnRestoreDefaults="RestoreDefaultsAsync" />
 
         <StoryReader Visible="_showReader" Loading="_storyLoading" Ep="_selected" ChannelName="@NameOf(_selected?.ChannelId)"
                      FontSize="Settings.Current.FontSize" Digest="ActiveDigest"
@@ -47,7 +50,7 @@
 
 @if (_removing is not null)
 {
-    <ConfirmDialog Title="@($"Remove {_removing.Name}?")"
-                   Body="This removes the channel and its episodes from your list. You can import the feed again at any time."
-                   ConfirmLabel="Remove channel" OnConfirm="ConfirmRemove" OnCancel="CancelRemove" />
+    <ConfirmDialog Title="@($"Delete {_removing.Name}?")"
+                   Body="This removes the feed from your list. Saved stories remain in your Saved tab, and you can add it again at any time."
+                   ConfirmLabel="Delete feed" OnConfirm="ConfirmRemove" OnCancel="CancelRemove" />
 }

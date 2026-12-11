@@ -9,6 +9,7 @@ public static class IconPaths
     public const string Search = "M21 21l-4.3-4.3M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z";
     public const string Alert = "M12 8v4M12 16h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z";
     public const string Close = "M18 6L6 18M6 6l12 12";
+    public const string Trash = "M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6";
     public const string Check = "M20 6L9 17l-5-5";
     public const string Play = "M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z";
     public const string Pause = "M7 4h3v16H7zM14 4h3v16h-3z";

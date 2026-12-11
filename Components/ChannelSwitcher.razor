@@ -5,14 +5,11 @@
         var active = c.Id == ActiveId;
         <span class="inline-flex h-8 shrink-0 items-center rounded-full text-sm font-medium transition-all duration-150 @(active ? "bg-accent text-white shadow-sm shadow-accent/25" : "bg-raised text-muted hover:bg-line hover:text-fg")">
             <button type="button" @onclick="() => OnSelect.InvokeAsync(c.Id)" aria-current="@(active ? "true" : null)"
-                    class="h-full rounded-full pl-4 @(c.IsDefault ? "pr-4" : "pr-2")">@c.Name</button>
-            @if (!c.IsDefault)
-            {
-                <button type="button" @onclick="() => OnRemove.InvokeAsync(c)" aria-label="Remove @c.Name"
-                        class="mr-1.5 flex h-5 w-5 items-center justify-center rounded-full opacity-70 transition-opacity hover:opacity-100">
-                    <Icon Size="12" D="@IconPaths.Close" />
-                </button>
-            }
+                    class="h-full rounded-l-full pl-3.5 pr-1.5">@c.Name</button>
+            <button type="button" @onclick="() => OnRemove.InvokeAsync(c)" aria-label="Delete @c.Name" title="Delete @c.Name"
+                    class="mr-1.5 flex h-6 w-6 items-center justify-center rounded-full transition-colors @(active ? "text-white/80 hover:bg-black/20 hover:text-white" : "text-muted hover:bg-canvas/40 hover:text-danger")">
+                <Icon Size="12" D="@IconPaths.Close" />
+            </button>
         </span>
     }
 </nav>

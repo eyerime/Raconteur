@@ -1,5 +1,14 @@
 <aside class="@(Visible ? "flex" : "hidden") min-h-0 w-full shrink-0 flex-col bg-surface md:flex md:w-[360px] md:border-r md:border-line">
-    <FilterTabs Value="Filter" ValueChanged="OnFilterChanged" />
+    <div class="flex items-center gap-2 px-4 pt-4 pb-3">
+        <FilterTabs Value="Filter" ValueChanged="OnFilterChanged" Class="min-w-0 flex-1" />
+        @if (!string.IsNullOrEmpty(ActiveChannelName) && OnDeleteFeed.HasDelegate)
+        {
+            <button type="button" @onclick="OnDeleteFeed" aria-label="Delete @ActiveChannelName feed" title="Delete @ActiveChannelName"
+                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised text-muted transition-all duration-150 hover:bg-line hover:text-danger active:scale-95">
+                <Icon Size="14" D="@IconPaths.Trash" />
+            </button>
+        }
+    </div>
     <div class="px-4 pb-3">
         <div class="relative">
             <span class="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted"><Icon Size="14" D="@IconPaths.Search" /></span>
@@ -15,7 +24,18 @@
         </div>
     </div>
     <div class="flex-1 space-y-1 overflow-y-auto px-2 pb-4" aria-busy="@(Status == LoadStatus.Loading ? "true" : "false")">
-        @if (Status == LoadStatus.Loading)
+        @if (NoChannels && Filter != EpisodeFilter.Saved)
+        {
+            <div class="flex flex-col items-center gap-3 px-6 py-10 text-center">
+                <span class="flex h-12 w-12 items-center justify-center rounded-full bg-raised text-muted"><Icon Size="22" D="@IconPaths.Inbox" /></span>
+                <p class="text-sm text-muted">No feeds added.</p>
+                <div class="flex flex-wrap justify-center gap-2">
+                    <button type="button" @onclick="OnImportFeed" class="@Ui.PrimaryBtn h-9 px-4">+ Import feed</button>
+                    <button type="button" @onclick="OnRestoreDefaults" class="@Ui.RetryBtn">Restore defaults</button>
+                </div>
+            </div>
+        }
+        else if (Status == LoadStatus.Loading)
         {
             @for (var i = 0; i < 6; i++)
             {
@@ -62,6 +82,8 @@
     private string _query = string.Empty;
 
     [Parameter] public bool Visible { get; set; } = true;
+    [Parameter] public bool NoChannels { get; set; }
+    [Parameter] public string? ActiveChannelName { get; set; }
     [Parameter] public EpisodeFilter Filter { get; set; } = EpisodeFilter.All;
     [Parameter] public EventCallback<EpisodeFilter> FilterChanged { get; set; }
     [Parameter] public LoadStatus Status { get; set; }
@@ -73,6 +95,9 @@
     [Parameter] public EventCallback<Episode> OnSelect { get; set; }
     [Parameter] public EventCallback<Episode> OnPlay { get; set; }
     [Parameter] public EventCallback OnRetry { get; set; }
+    [Parameter] public EventCallback OnDeleteFeed { get; set; }
+    [Parameter] public EventCallback OnImportFeed { get; set; }
+    [Parameter] public EventCallback OnRestoreDefaults { get; set; }
 
     private List<Episode> Shown
     {

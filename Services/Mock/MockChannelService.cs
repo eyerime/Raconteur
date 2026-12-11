@@ -4,6 +4,13 @@ namespace Raconteur.Services.Mock;
 
 public sealed class MockChannelService(MockStore store) : IChannelService
 {
+    private static readonly Channel[] DefaultChannels =
+    [
+        new("nosleep", "r/nosleep", true),
+        new("tifu", "r/TIFU", true),
+        new("aita", "r/AmItheAsshole", true),
+    ];
+
     public Task<IReadOnlyList<Channel>> GetChannelsAsync() =>
         Task.FromResult<IReadOnlyList<Channel>>(store.Channels.ToList());
 
@@ -35,6 +42,17 @@ public sealed class MockChannelService(MockStore store) : IChannelService
     {
         store.Channels.RemoveAll(c => c.Id == channelId);
         store.Episodes.RemoveAll(e => e.ChannelId == channelId);
+        return Task.CompletedTask;
+    }
+
+    public Task RestoreDefaultsAsync()
+    {
+        for (var i = DefaultChannels.Length - 1; i >= 0; i--)
+        {
+            var def = DefaultChannels[i];
+            if (store.Channels.All(c => c.Id != def.Id))
+                store.Channels.Insert(0, def);
+        }
         return Task.CompletedTask;
     }
 }

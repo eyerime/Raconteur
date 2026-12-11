@@ -8,4 +8,5 @@ public interface IChannelService
     /// <summary>Creates a channel (and its episodes) from a confirmed import preview.</summary>
     Task<Channel> AddAsync(FeedPreview preview);
     Task RemoveAsync(string channelId);
+    Task RestoreDefaultsAsync();
 }

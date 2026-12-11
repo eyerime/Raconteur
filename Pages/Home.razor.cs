@@ -134,7 +134,19 @@ public partial class Home : IDisposable
             _channelsLoaded = true;
         }
 
-        var target = ChannelId ?? DefaultChannelId;
+        if (_channels.Count == 0)
+        {
+            _channelId = string.Empty;
+            _loadedChannelId = null;
+            _episodes = Array.Empty<Episode>();
+            if (_filter != EpisodeFilter.Saved) _selected = null;
+            _feedStatus = LoadStatus.Ready;
+            if (ChannelId is not null)
+                Nav.NavigateTo("/", replace: true);
+            return;
+        }
+
+        var target = !string.IsNullOrEmpty(ChannelId) ? ChannelId : _channels[0].Id;
         if (_channels.All(c => c.Id != target))
         {
             Nav.NavigateTo("/", replace: true);
@@ -354,9 +366,16 @@ public partial class Home : IDisposable
         }
     }
 
-    // ---- remove channel ----
+    // ---- delete / restore feed ----
 
     private void AskRemove(Channel channel) => _removing = channel;
+
+    private void AskRemoveActive()
+    {
+        var active = _channels.FirstOrDefault(c => c.Id == _channelId);
+        if (active is not null) _removing = active;
+    }
+
     private void CancelRemove() => _removing = null;
 
     private async Task ConfirmRemove()
@@ -369,22 +388,55 @@ public partial class Home : IDisposable
             var playingHere = Player.Episode?.ChannelId == channel.Id;
             await Channels.RemoveAsync(channel.Id);
             _channels.RemoveAll(c => c.Id == channel.Id);
+            var nextChannel = _channels.FirstOrDefault();
+
+            if (playingHere)
+            {
+                Player.Clear();
+                if (_channelId != channel.Id && _selected is not null)
+                    await Player.LoadAsync(_selected);
+            }
 
             if (_channelId == channel.Id)
             {
                 _showReader = false;
-                SelectChannel(DefaultChannelId);
+                _loadedChannelId = null;
+                if (nextChannel is not null)
+                {
+                    SelectChannel(nextChannel.Id);
+                }
+                else
+                {
+                    _channelId = string.Empty;
+                    _episodes = Array.Empty<Episode>();
+                    if (_filter != EpisodeFilter.Saved) _selected = null;
+                    _feedStatus = LoadStatus.Ready;
+                    if (ChannelId is not null) Nav.NavigateTo("/", replace: true);
+                }
             }
-            if (playingHere)
-            {
-                var first = (await Feeds.GetEpisodesAsync(DefaultChannelId)).FirstOrDefault();
-                if (first is not null) await Player.LoadAsync(first);
-            }
-            Toasts.Show($"Removed {channel.Name}");
+
+            Toasts.Show($"Deleted {channel.Name}");
         }
         catch (Exception)
         {
-            Toasts.Show("Couldn't remove this channel. Try again.");
+            Toasts.Show("Couldn't delete this feed. Try again.");
+        }
+    }
+
+    private async Task RestoreDefaultsAsync()
+    {
+        try
+        {
+            await Channels.RestoreDefaultsAsync();
+            _channels = (await Channels.GetChannelsAsync()).ToList();
+            _loadedChannelId = null;
+            if (_channels.Count > 0)
+                SelectChannel(_channels[0].Id);
+            Toasts.Show("Default feeds restored");
+        }
+        catch (Exception)
+        {
+            Toasts.Show("Couldn't restore default feeds.");
         }
     }
 }

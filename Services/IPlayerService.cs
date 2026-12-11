@@ -28,6 +28,7 @@ public interface IPlayerService
 
     /// <summary>Prepares the queue for an episode without starting playback.</summary>
     Task LoadAsync(Episode episode);
+    void Clear();
     Task PlayEpisodeAsync(Episode episode);
     Task PlayFromCommentAsync(Episode selected, string commentId);
     /// <summary>Rebuilds the queue after the "narrate comments" mode changes. Current speech continues.</summary>
